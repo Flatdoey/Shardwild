@@ -123,8 +123,8 @@ async function main() {
       bonescorp: [0.015, 0.09], skelnomad: [0.015, 0.09], vulture: [0.015, 0.09], dustdevil: [0.015, 0.09], graveworm: [0.015, 0.09], mummy: [0.015, 0.09],
       titan: [0.008, 0.055], colossus: [0.008, 0.055], idol: [0.006, 0.05], saint: [0.006, 0.05],
       wolf: [0.012, 0.055], dire: [0.012, 0.055], treant: [0.012, 0.055], bandit: [0.012, 0.055], moss: [0.012, 0.055],
-      coastcrab: [0.004, 0.05], brineeel: [0.004, 0.05], drownedsailor: [0.004, 0.05], kelpurchin: [0.004, 0.05], foamskipper: [0.004, 0.05], wrackling: [0.004, 0.05],
-      crystalstalker: [0.004, 0.05], prismwarden: [0.004, 0.05], shardmoth: [0.004, 0.05], geodebrute: [0.004, 0.05], lensseer: [0.004, 0.05], spireknight: [0.004, 0.05]
+      reefcrab: [0.004, 0.05], coasteel: [0.004, 0.05], drownedsailor: [0.004, 0.05], barnacler: [0.004, 0.05], bloatfish: [0.004, 0.05], tidestar: [0.004, 0.05],
+      shardgolem: [0.004, 0.05], prismstalker: [0.004, 0.05], geodecrawler: [0.004, 0.05], prismwisp: [0.004, 0.05], shardsentry: [0.004, 0.05], crystalknight: [0.004, 0.05]
     };
     for (const t of Object.keys(portals)) {
       const band = portalBand[t];
