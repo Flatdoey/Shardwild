@@ -1,7 +1,7 @@
 'use strict';
 /* Shardwild: an original mobile bullet-hell realm crawler. Plain JS + canvas, no build step. */
 (function(){
-const GAME_VERSION='v30';
+const GAME_VERSION='v31';
 const cv=document.getElementById('game');
 const ctx=cv.getContext('2d',{alpha:false});
 let W=1,H=1,DPR=1,S=4,VW=1,VH=1;
@@ -1414,12 +1414,13 @@ function stampLair(wd,L,tx,ty,N,ground){
   const rows=L.rows,solid=L.solid,h=rows.length,w=rows[0].length;
   const x0=tx-((w/2)|0),y0=ty-((h/2)|0);
   if(x0<4||y0<4||x0+w>=N-4||y0+h>=N-4)return false;
-  if(Math.hypot((x0+7)-N/2,(y0+7)-N/2)<N*0.07)return false;
+  const minCore=L.event==='crystalsentinel'?N*0.028:N*0.07;
+  if(Math.hypot((x0+7)-N/2,(y0+7)-N/2)<minCore)return false;
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const X=x0+x,Y=y0+y,i=Y*N+X;
     if(wd.zone[i]!==L.zone)return false;
     const t=wd.tiles[i];
-    const soft=t===ground||t===T_TREE||t===T_FLOWER||t===T_STUMP||t===T_BOULDER||t===T_REED||t===T_WET;
+    const soft=t===ground||t===T_TREE||t===T_FLOWER||t===T_STUMP||t===T_BOULDER||t===T_REED||t===T_WET||t===T_SHARDFIELD||t===T_GLASS||t===T_PLATEAU||t===T_TIDESAND||t===T_SHALLOWS;
     if(!soft)return false;
     if(t===T_WATER||t===T_WALL||t===T_ARENA||t===T_LAVA||t===T_PILLAR||t===T_RUIN||t===T_STATUE||t===T_CRATE||t===T_VENT||t===T_DRIFT||t===T_FIRE)return false;
     if(nearBeacon(wd,X,Y,16))return false;
@@ -5878,6 +5879,7 @@ function render(){
   ctx.setTransform(S,0,0,S,-ox,-oy);
   if(world&&(world.isDungeon||world.isHub))drawDungeonVoid(world);
   drawTerrain(world);
+  if(typeof drawV31Fx==='function')drawV31Fx();
   const x0=camX-16,y0=camY-16,x1=camX+VW+16,y1=camY+VH+16;
   const labels=[];
   if(world.isHub){
@@ -6001,7 +6003,9 @@ function render(){
     if(e.zone===4){ctx.beginPath();ctx.ellipse(e.x,e.y+h*0.32,Math.max(4,w*0.55),2.6,0,0,TAU);ctx.fill();}
     else ctx.fillRect(e.x-w*0.35,e.y+h*0.4,w*0.7,2);
     if(e.d.god){ctx.globalAlpha=0.35;ctx.fillStyle='#ffd34a';ctx.beginPath();ctx.arc(e.x,e.y,e.d.r+2+Math.sin(time*3+e.id)*0.6,0,TAU);ctx.fill();ctx.globalAlpha=1;}
-    if(e.flash>0)ctx.globalAlpha=0.55;drawSpr(s,Math.round(e.x-w/2),Math.round(e.y-h/2),w,h,P.x<e.x);ctx.globalAlpha=1;
+    if(e.echo&&SPR.echoAura){const au=SPR.echoAura[Math.floor(time*4)%SPR.echoAura.length];ctx.globalAlpha=0.6;drawSpr(au,Math.round(e.x-12),Math.round(e.y+h*0.2),24,12);ctx.globalAlpha=1;}
+    if(e.echo)ctx.globalAlpha=0.7;
+    if(e.flash>0)ctx.globalAlpha=e.echo?0.45:0.55;drawSpr(s,Math.round(e.x-w/2),Math.round(e.y-h/2),w,h,P.x<e.x);ctx.globalAlpha=1;
     if((e.shield||e.shieldBurst>0)&&typeof drawMegaShield==='function')drawMegaShield(e);
     if(e.glint){ctx.fillStyle='#fffef0';ctx.fillRect(Math.round(e.x-1),Math.round(e.y-h*0.42),2,2);ctx.fillStyle='#ffe9a0';ctx.globalAlpha=0.55+0.45*Math.sin(time*7);ctx.fillRect(Math.round(e.x),Math.round(e.y-h*0.42-2),1,1);ctx.globalAlpha=1;}
     if(e.mkPhase===5){
@@ -6210,7 +6214,9 @@ function drawStatBlock(x,y,inner){
   for(const row of rows){
     const labels=row.map(k=>{
       const cap=statCap(P.cls,k),maxed=P.stats[k]>=cap;
-      return {k,s:STATN[k]+' '+P.stats[k]+'/'+cap,col:maxed?'#ffd34a':'#d7d0ea',maxed};
+      const shown=typeof eff==='function'?eff(k):P.stats[k];
+      const bonus=shown-P.stats[k];
+      return {k,s:bonus>0?STATN[k]+' '+P.stats[k]+'+'+bonus:STATN[k]+' '+P.stats[k]+'/'+cap,col:bonus>0?'#7af0ff':maxed?'#ffd34a':'#d7d0ea',maxed};
     });
     let size=10,gap=6;
     const widthAt=n=>{font(n);return labels.reduce((w,l)=>w+ctx.measureText(l.s).width,0)+gap*(labels.length-1);};
@@ -6255,7 +6261,9 @@ function drawSidePanel(){
   uiBar(x0,y,inner,13,P.hp/Math.max(1,eff('hp')),'hp',Math.ceil(P.hp)+'/'+eff('hp'),u);y+=14;
   uiBar(x0,y,inner,11,P.mp/Math.max(1,eff('mp')),'mp',Math.floor(P.mp)+'/'+eff('mp'),u);y+=12;
   uiBar(x0,y,inner,6,P.lvl>=20?1:P.xp/Math.max(1,need(P.lvl)),P.lvl>=20?'xpmax':'xp',null,u);y+=10;
-  y=drawStatBlock(x0,y,inner)-2;
+  y=drawStatBlock(x0,y,inner);
+  if(typeof shardCount==='function'&&shardCount()>=4){fitTxt('Shardbound  +4 ATT  +3 DEF  +16 HP',x0,y+2,10,'#7af0ff',inner);y+=14;}
+  y-=2;
   const eqs=[['weapon','wpn'],['ability','abl'],['armor','arm'],['ring','rng']];
   const sxAt=i=>x0+(i%4)*(slot+gap);
   uiDivider('Equipped','#e0b060',x0,y,inner,u);
@@ -6378,25 +6386,27 @@ function drawHUD(){
       drawEventArrow(ax,ay,a,!!quest.event,quest.spr||'biome',quest.label,Math.hypot(quest.x-P.x,quest.y-P.y));}}
   const bs=world.boss;
   let shieldGoal=null;
+  let bossBlockBottom=0;
   if(bs&&Math.hypot(bs.x-P.x,bs.y-P.y)<240){
     const w=Math.min(280,play.w*0.55),bx2=play.x+(play.w-w)/2,by=my+m+18;
     txt(bs.name,play.x+play.w/2,by-10,12,'#e0b0ff','center');
     bar(bx2,by,w,12,bs.hp/bs.maxhp,'#c46aff',null);
     shieldGoal=megaShieldGoal(bs);
     if(shieldGoal)drawMegaShieldGoal(shieldGoal,play.x+play.w/2,by+22,Math.max(96,Math.min(play.w-16,360)));
+    bossBlockBottom=by+12+(shieldGoal?28:0);
   }
   let nearEv=null,nearD=260;
   for(const e of world.enemies){if(!e.d.event)continue;const d=Math.hypot(e.x-P.x,e.y-P.y);if(d<nearD){nearD=d;nearEv=e;}}
-  if(nearEv){const w=Math.min(300,play.w*0.6),bx2=play.x+(play.w-w)/2,by=my+m+(bs&&Math.hypot(bs.x-P.x,bs.y-P.y)<240?40:18);txt(nearEv.name,play.x+play.w/2,by-10,12,nearEv.d.phaseCol||'#ffd34a','center');bar(bx2,by,w,12,nearEv.hp/nearEv.maxhp,nearEv.d.phaseCol||'#ffd34a',null);}
+  let eventBlockBottom=0;
+  if(nearEv){const w=Math.min(300,play.w*0.6),bx2=play.x+(play.w-w)/2,by=my+m+(bossBlockBottom?46:18);txt(nearEv.name,play.x+play.w/2,by-10,12,nearEv.d.phaseCol||'#ffd34a','center');bar(bx2,by,w,12,nearEv.hp/nearEv.maxhp,nearEv.d.phaseCol||'#ffd34a',null);eventBlockBottom=by+14;}
   const barBottom=drawClearBar(play);
   const evs=world.enemies.filter(e=>e.d.event);
   if(evs.length){const banner=evs.map(e=>e.d.short||e.name).join('  ·  ');ctx.fillStyle='rgba(20,12,8,.72)';const bw=Math.min(play.w-16,Math.max(160,banner.length*8+28));const by=Math.max(my+4,barBottom+2);ctx.fillRect(play.x+(play.w-bw)/2,by,bw,18);txt('EVENT  '+banner,play.x+play.w/2,by+9,11,'#ffe9a0','center',false);}
-  const bossNear=bs&&Math.hypot(bs.x-P.x,bs.y-P.y)<240;
-  let ty2=my+m+30;
-  if(bossNear)ty2=(shieldGoal?my+m+58:my+m+36);
-  if(nearEv)ty2=Math.max(ty2,my+m+(bossNear?40:18)+28);
-  ty2=Math.max(ty2,barBottom+14);
-  for(const t of toasts.slice(-3)){ctx.globalAlpha=Math.min(1,t.life);fitTxt(t.t,play.x+play.w/2,ty2,13,t.col,Math.max(40,play.w-24),'center');ty2+=16;}ctx.globalAlpha=1;
+  const stack=toasts.slice(-3);
+  const floor=Math.max(bossBlockBottom+22,eventBlockBottom+20,barBottom+22);
+  let ty2=play.h-78-(stack.length-1)*16;
+  if(ty2<floor)ty2=floor;
+  for(const t of stack){ctx.globalAlpha=Math.min(1,t.life);fitTxt(t.t,play.x+play.w/2,ty2,13,t.col,Math.max(40,play.w-24),'center');ty2+=16;}ctx.globalAlpha=1;
   drawSidePanel();
   drawEnterButton();
   const tipRef=(ptr&&ptr.tip&&ptr.ref)||(heldTip&&heldTip.ref);
@@ -7523,7 +7533,7 @@ function classAnimStrip(){
 }
 window.__shardwild={version:GAME_VERSION,get state(){return state;},get P(){return P;},get world(){return world;},startNew,continueGame,enterRealm,enterHub,useAbility,sampleTerrain,get fps(){return fps;},get bullets(){return ebN;},get shots(){return pbN;},previewSheet,contactSheet,renderPlate,exportArt,hubOverview,gameScaleSheet,classAnimStrip,
   teleport(x,y){if(P){P.x=x;P.y=y;}},setInv(){},get invOpen(){return false;},
-  get ui(){return uiRects.map(r=>({x:r.x,y:r.y,w:r.w,h:r.h,kind:r.kind,tag:r.tag||'',tab:r.tab||'',beacon:r.beacon||'',unlocked:!!r.unlocked,where:r.where||'',slot:r.slot==null?-1:r.slot,stat:r.stat||'',maxed:!!r.maxed,label:r.label||''}));},
+  get ui(){return uiRects.map(r=>({x:r.x,y:r.y,w:r.w,h:r.h,kind:r.kind,tag:r.tag||'',tab:r.tab||'',beacon:r.beacon||'',unlocked:!!r.unlocked,where:r.where||'',slot:r.slot==null?-1:r.slot,stat:r.stat||'',maxed:!!r.maxed,label:r.label||'',name:r.item&&r.item.name||''}));},
   get slots(){return uiRects.filter(r=>r.kind==='slot').map(r=>({x:r.x,y:r.y,w:r.w,h:r.h,area:r.ref.area,i:r.ref.i,slot:r.ref.slot,name:r.item?r.item.name:null,tier:r.item?r.item.tier:null,kind:r.item?r.item.kind:null,stat:r.item?(r.item.stat||r.item.kind||''):'',wep:r.item&&r.item.w?r.item.w:'',dim:!!(r.item&&classLocked(r.item)),tag:r.tag||''}));},
   get layout(){const L=layoutC;return {play:L.play,panel:L.panel,portrait:!!L.portrait,move:L.moveAnchor,aim:L.aimAnchor,haven:L.haven,ab:L.ab,stickR:L.stickR,mm:L.mm};},
   get shotsFired(){return shotsFired;},
@@ -8892,8 +8902,12 @@ function chestMatrix(){
   const items=chestFiltered();
   const flat=chestCat==='pots'||chestCat==='uts'||chestCat==='test'||chestQ;
   if(flat){
+    const rank=it=>it.set==='shardbound'?0:it.eventUt?1:(it.dungeonUt&&/warren|reliquary|observatory|core/.test(it.utSource||''))?2:it.dungeonUt?3:4;
+    items.sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name));
+    const slot=31,gap=3,labelW=66;
+    const per=Math.max(6,Math.min(11,Math.floor(((layoutC.play?layoutC.play.w:640)-labelW-36)/(slot+gap))));
     const rows=[];
-    for(let i=0;i<items.length;i+=14)rows.push({label:'',flat:true,items:items.slice(i,i+14)});
+    for(let i=0;i<items.length;i+=per)rows.push({label:i?'':(chestCat==='uts'?'Untiered':''),flat:true,items:items.slice(i,i+per)});
     return rows;
   }
   const groups=[];
@@ -8931,6 +8945,8 @@ drawHUD=function(){
   else blurSearch();
   if(settingsOpen)drawSettings();
   if(questOpen)drawQuestBoard();
+  const tipRef=(ptr&&ptr.tip&&ptr.ref)||(heldTip&&heldTip.ref);
+  if(chestModal&&tipRef){const it=readItem(tipRef);if(it)drawTooltip(it,tipRef,(ptr&&ptr.tip)?ptr:heldTip);}
 };
 function drawV30WorldBits(){
   if(state!=='play'||!world)return;
@@ -9304,5 +9320,1293 @@ if(window.__shardwild){
     return {n,hp:e.hp,max:e.maxhp};
   };
 }
+
+
+/* ---------------- Shardwild v31 ---------------- */
+const T_SHALLOWS=104,T_TIDESAND=105,T_PLATEAU=106,T_SHARDFIELD=107,T_GLASS=108;
+TCOL[T_SHALLOWS]=[70,174,192];TCOL[T_TIDESAND]=[184,164,120];TCOL[T_PLATEAU]=[120,90,170];TCOL[T_SHARDFIELD]=[150,110,200];TCOL[T_GLASS]=[190,230,255];
+function sw31InstallAnim(table,fit){
+  if(!table)return;
+  for(const k in table){
+    const s=table[k];
+    if(s&&s.frames&&s.pal)SPR[k]=mkAnim(s.frames,s.pal,fit==null?1:fit);
+  }
+}
+function sw31RawSet(bag,pal){
+  const out={};
+  if(!bag||!pal)return out;
+  for(const k in bag){
+    const v=bag[k];
+    if(Array.isArray(v))out[k]=Array.isArray(v[0])?v.map(rows=>mkRaw(rows,pal)):mkRaw(v,pal);
+    else if(v&&typeof v==='object')out[k]=sw31RawSet(v,pal);
+  }
+  return out;
+}
+if(typeof REGION_TILES_31!=='undefined'){
+  Object.assign(WORLD_TILES,REGION_TILES_31);
+  for(const set of ['drownedcoast','shardhighlands']){
+    const props=WORLD_TILES[set]&&WORLD_TILES[set].props||{};
+    for(const name in props)SPR['w:'+set+':'+name]=mkSprite(props[name],WORLD_TILES[set].pal);
+  }
+}
+if(typeof WARREN_TILES!=='undefined')DUNGEON_TILES.warren=WARREN_TILES;
+if(typeof RELIQUARY_TILES!=='undefined')DUNGEON_TILES.reliquary=RELIQUARY_TILES;
+if(typeof OBSERVATORY_TILES!=='undefined')DUNGEON_TILES.observatory=OBSERVATORY_TILES;
+if(typeof SHATTER_TILES!=='undefined'){DUNGEON_TILES.shatter=SHATTER_TILES;DUNGEON_TILES.core=SHATTER_TILES;}
+sw31InstallAnim(typeof REGION_ENEMY_FRAMES_31!=='undefined'?REGION_ENEMY_FRAMES_31:null,V25_FIT);
+sw31InstallAnim(typeof EVENT_FRAMES_4!=='undefined'?EVENT_FRAMES_4:null,1);
+sw31InstallAnim(typeof WARREN_BOSS_FRAMES!=='undefined'?WARREN_BOSS_FRAMES:null,1);
+sw31InstallAnim(typeof WARREN_MINIONS!=='undefined'?WARREN_MINIONS:null,V25_FIT);
+sw31InstallAnim(typeof RELIQUARY_BOSS_FRAMES!=='undefined'?RELIQUARY_BOSS_FRAMES:null,1);
+sw31InstallAnim(typeof RELIQUARY_MINIONS!=='undefined'?RELIQUARY_MINIONS:null,V25_FIT);
+sw31InstallAnim(typeof OBSERVATORY_BOSS_FRAMES!=='undefined'?OBSERVATORY_BOSS_FRAMES:null,1);
+sw31InstallAnim(typeof OBSERVATORY_MINIONS!=='undefined'?OBSERVATORY_MINIONS:null,V25_FIT);
+sw31InstallAnim(typeof SHATTER_BOSS_FRAMES!=='undefined'?SHATTER_BOSS_FRAMES:null,1);
+sw31InstallAnim(typeof SHATTER_MINIONS!=='undefined'?SHATTER_MINIONS:null,V25_FIT);
+(function(){
+  function portals(table){if(!table)return;for(const k in table){const P=table[k];if(P&&P.frames)SPR[k]=P.frames.map(rows=>mkSprite(rows,P.pal));}}
+  if(typeof WARREN_PORTAL!=='undefined'){if(typeof PORTAL_ART!=='undefined')Object.assign(PORTAL_ART,WARREN_PORTAL);portals(WARREN_PORTAL);}
+  if(typeof RELIQUARY_PORTAL!=='undefined'){if(typeof PORTAL_ART!=='undefined')Object.assign(PORTAL_ART,RELIQUARY_PORTAL);portals(RELIQUARY_PORTAL);}
+  if(typeof OBSERVATORY_PORTAL!=='undefined'){if(typeof PORTAL_ART!=='undefined')Object.assign(PORTAL_ART,OBSERVATORY_PORTAL);portals(OBSERVATORY_PORTAL);}
+  if(typeof SHATTER_PORTAL!=='undefined'){if(typeof PORTAL_ART!=='undefined')Object.assign(PORTAL_ART,SHATTER_PORTAL);portals(SHATTER_PORTAL);}
+  if(typeof VINE_WALL!=='undefined')SPR.vineWall=sw31RawSet(VINE_WALL,WARREN_TILES.pal);
+  if(typeof FLOOD_LANE!=='undefined')SPR.floodLane=sw31RawSet(FLOOD_LANE,RELIQUARY_TILES.pal);
+  if(typeof DRY_LEDGE!=='undefined')SPR.dryLedge=sw31RawSet(DRY_LEDGE,RELIQUARY_TILES.pal);
+  if(typeof STAR_RING!=='undefined'){SPR.starSafe=STAR_RING.safe.map(rows=>mkSprite(rows,STAR_RING.pal));SPR.starDanger=STAR_RING.danger.map(rows=>mkSprite(rows,STAR_RING.pal));}
+  if(typeof METEOR!=='undefined')SPR.meteor=METEOR.frames.map(rows=>mkSprite(rows,METEOR.pal));
+  if(typeof IMPACT_WARN!=='undefined')SPR.impactWarn=IMPACT_WARN.frames.map(rows=>mkRaw(rows,IMPACT_WARN.pal));
+  if(typeof METEOR_CRATER!=='undefined')SPR.meteorCrater=mkRaw(METEOR_CRATER.rows||METEOR_CRATER,METEOR_CRATER.pal||OBSERVATORY_TILES.pal);
+  if(typeof ARENA_EDGE!=='undefined')SPR.arenaEdge=sw31RawSet(ARENA_EDGE,SHATTER_TILES.pal);
+  if(typeof ECHO_AURA!=='undefined')SPR.echoAura=ECHO_AURA.frames.map(rows=>mkRaw(rows,ECHO_AURA.pal));
+  if(typeof ECHO_TINTS!=='undefined')for(const k in ECHO_TINTS.tints)if(SPR[k])SPR[k+'_echo']=tintFrames(SPR[k],ECHO_TINTS.tints[k]);
+  if(typeof LAIR_TILES_4!=='undefined')Object.assign(LAIR_TILES,LAIR_TILES_4);
+  if(typeof LAIR_LAYOUTS_4!=='undefined'){
+    LAIR_LAYOUTS_4.drownedkraken.zone=6;
+    LAIR_LAYOUTS_4.crystalsentinel.zone=7;
+    Object.assign(LAIR_LAYOUTS,LAIR_LAYOUTS_4);
+    if(typeof installLairProps==='function')installLairProps();
+  }
+  if(typeof EVENT_ARROW_4!=='undefined'&&typeof EVENT_ARROW!=='undefined'){
+    Object.assign(EVENT_ARROW.tints,EVENT_ARROW_4.tints);
+    Object.assign(EVENT_ARROW.pals,EVENT_ARROW_4.pals);
+    Object.assign(EVENT_ARROW.label,EVENT_ARROW_4.label);
+  }
+})();
+if(typeof KEYS_V31!=='undefined')for(const id in KEYS_V31)SPR[id]=mkRaw(KEYS_V31[id].rows,KEYS_V31[id].pal);
+if(typeof UT_ART_V31!=='undefined')for(const id in UT_ART_V31)GEARSPR[id]=mkRaw(UT_ART_V31[id].rows,UT_ART_V31[id].pal);
+if(typeof LOOTLOG_UI!=='undefined'){
+  Object.assign(INV_UI.pal,LOOTLOG_UI.pal);
+  Object.assign(INV_UI.pieces,LOOTLOG_UI.pieces);
+  SPR.lootBook=mkSprite(LOOTLOG_UI.book.rows,LOOTLOG_UI.book.pal);
+}
+
+/* bands: coast outside the shore, highlands inside the godlands and outside the arena */
+BANDS.length=0;
+[
+  {dd:0.972,t:T_WATER,z:-1},{dd:0.912,t:T_SHALLOWS,z:6},{dd:0.848,t:T_TIDESAND,z:6},
+  {dd:0.788,t:T_WET,z:0},{dd:0.688,t:T_SAND,z:0},{dd:0.520,t:T_GRASS,z:1},
+  {dd:0.485,t:T_SNOW,z:4},{dd:0.328,t:T_DARK,z:2},{dd:0.275,t:T_BONE,z:5},
+  {dd:0.088,t:T_ROCK,z:3},{dd:-1,t:T_PLATEAU,z:7}
+].forEach(b=>BANDS.push(b));
+ZONES[6]={name:'Drowned Coast',types:['reefcrab','coasteel','drownedsailor','barnacler','bloatfish','tidestar'],col:'#7ec8d0'};
+ZONES[7]={name:'Shard Highlands',types:['shardgolem','prismstalker','geodecrawler','prismwisp','shardsentry','crystalknight'],col:'#d090e8'};
+SPAWN_CFG[6]={cap:6,every:2.05,n:[1,2],elite:0,dist:[70,130]};
+SPAWN_CFG[7]={cap:8,every:1.35,n:[1,2],elite:0.06,dist:[140,230]};
+const _tierSpan31=tierSpan;
+tierSpan=function(zone,elite){
+  if((zone|0)===6)return elite?[0,2]:[0,1];
+  if((zone|0)===7)return [6,7];
+  return _tierSpan31(zone,elite);
+};
+const _spawn31=spawnEnemy;
+spawnEnemy=function(wd,type,x,y,zone,elite){
+  const e=_spawn31(wd,type,x,y,zone,elite);
+  if(e&&e.elite){
+    const tag=['Tidecaller','Briar Alpha','Ash Tyrant','Ascended','Frost Caller','Bone Lord','Tide Wretch','Crystal Ascendant'][zone|0]||'Elite';
+    e.name=tag+' ('+(e.d&&e.d.name||type)+')';
+  }
+  return e;
+};
+
+const COAST=['reefcrab','coasteel','drownedsailor','barnacler','bloatfish','tidestar'];
+const HIGH=['shardgolem','prismstalker','geodecrawler','prismwisp','shardsentry','crystalknight'];
+Object.assign(EN,{
+  reefcrab:{name:'Reef Crab',spr:'reefcrab',hp:24,def:0,spd:10,xp:4,r:3.6,aggro:70,ai:'wander',pats:[{t:'aim',cd:2.6,n:1,spd:34,dmg:3,r:2.6,col:'#f0c090',life:2.2}]},
+  coasteel:{name:'Coast Eel',spr:'coasteel',hp:20,def:0,spd:22,xp:4,r:3.2,aggro:78,ai:'chase',pats:[{t:'aim',cd:2.4,n:1,spd:48,dmg:3,r:2.2,col:'#8ee0c8',life:1.6}]},
+  drownedsailor:{name:'Drowned Sailor',spr:'drownedsailor',hp:32,def:1,spd:11,xp:5,r:3.8,aggro:74,ai:'keep',keep:48,pats:[{t:'aim',cd:2.3,n:1,spd:40,dmg:4,r:2.6,col:'#d0d8e8',life:2}]},
+  barnacler:{name:'Barnacler',spr:'barnacler',hp:36,def:2,spd:6,xp:5,r:3.6,aggro:64,ai:'keep',keep:1,pats:[{t:'aim',cd:2.7,n:1,spd:30,dmg:4,r:2.8,col:'#c8e070',life:2.3}]},
+  bloatfish:{name:'Bloatfish',spr:'bloatfish',hp:18,def:0,spd:26,xp:4,r:3.1,aggro:80,ai:'orbit',keep:56,pats:[{t:'ring',cd:2.4,n:6,spd:40,dmg:3,r:2.2,col:'#fff0c8',life:1.6}]},
+  tidestar:{name:'Tidestar',spr:'tidestar',hp:28,def:0,spd:13,xp:5,r:3.5,aggro:72,ai:'chase',pats:[{t:'spiral',cd:0.35,arms:3,rot:0.4,spd:48,dmg:4,r:2.2,col:'#d8c0a0',life:1.4,burst:1.2,rest:1.4}]},
+  shardgolem:{name:'Shard Golem',spr:'shardgolem',hp:10200,def:30,spd:9,xp:460,r:5,aggro:100,ai:'charge',keep:18,pats:[{t:'aim',cd:1.4,n:5,sp:10,spd:90,dmg:58,r:3,col:'#9ad8ff',life:1.4},{t:'ring',cd:2.4,n:10,spd:52,dmg:50,r:3.2,col:'#ffffff',life:2}]},
+  prismstalker:{name:'Prism Stalker',spr:'prismstalker',hp:5800,def:16,spd:28,xp:320,r:3.8,aggro:140,ai:'chase',pats:[{t:'aim',cd:0.8,n:2,sp:10,spd:150,dmg:44,r:2.2,col:'#ffd0ff',life:0.95}]},
+  geodecrawler:{name:'Geode Crawler',spr:'geodecrawler',hp:8600,def:26,spd:12,xp:400,r:4.6,aggro:120,ai:'keep',keep:52,pats:[{t:'aim',cd:1.15,n:4,sp:8,spd:120,dmg:54,r:2.6,col:'#ffffff',life:1.2},{t:'ring',cd:2.2,n:12,spd:64,dmg:46,r:2.8,col:'#c8b8ff',life:1.8}]},
+  prismwisp:{name:'Prism Wisp',spr:'prismwisp',hp:6200,def:16,spd:15,xp:360,r:4,aggro:150,ai:'orbit',keep:64,pats:[{t:'aim',cd:1.2,n:1,spd:130,dmg:46,r:2.4,col:'#fff0c0',life:1.3,weak:1.6},{t:'spiral',cd:0.22,arms:2,rot:0.28,spd:70,dmg:40,r:2.4,col:'#d0e0ff',life:1.6,burst:1.1,rest:1.1}]},
+  shardsentry:{name:'Shard Sentry',spr:'shardsentry',hp:6800,def:18,spd:20,xp:340,r:4.2,aggro:150,ai:'keep',keep:1,pats:[{t:'aim',cd:0.95,n:1,spd:160,dmg:48,r:2.3,col:'#d8f4ff',life:1.15}]},
+  crystalknight:{name:'Crystal Knight',spr:'crystalknight',hp:7800,def:24,spd:16,xp:380,r:4.4,aggro:120,ai:'charge',keep:16,pats:[{t:'aim',cd:1.05,n:3,sp:8,spd:124,dmg:52,r:2.6,col:'#e0d8ff',life:1.15}]},
+  barkbiter:{name:'Bark Biter',spr:'barkbiter',hp:160,def:2,spd:16,xp:22,r:3.6,aggro:90,ai:'chase',pats:[{t:'aim',cd:1.4,n:1,spd:80,dmg:10,r:2.4,col:'#c8a060',life:1.3}]},
+  vineling:{name:'Vineling',spr:'vineling',hp:120,def:1,spd:14,xp:18,r:3.3,aggro:90,ai:'wander',pats:[{t:'aim',cd:1.6,n:1,spd:70,dmg:8,r:2.3,col:'#9ad060',life:1.4,slow:1.2}]},
+  tideacolyte:{name:'Tide Acolyte',spr:'tideacolyte',hp:480,def:6,spd:14,xp:60,r:3.8,aggro:110,ai:'keep',keep:60,pats:[{t:'aim',cd:1.3,n:2,sp:8,spd:90,dmg:18,r:2.4,col:'#d8e8f0',life:1.3}]},
+  reliquarycrab:{name:'Reliquary Crab',spr:'reliquarycrab',hp:560,def:8,spd:12,xp:64,r:4,aggro:90,ai:'chase',pats:[{t:'aim',cd:1.45,n:2,sp:10,spd:70,dmg:16,r:2.6,col:'#f0d0a0',life:1.4}]},
+  starscholar:{name:'Star Scholar',spr:'starscholar',hp:4200,def:12,spd:16,xp:240,r:4,aggro:140,ai:'orbit',keep:70,pats:[{t:'aim',cd:1.1,n:2,sp:8,spd:130,dmg:36,r:2.3,col:'#e0e8ff',life:1.15}]},
+  meteorling:{name:'Meteorling',spr:'meteorling',hp:3600,def:10,spd:22,xp:220,r:3.6,aggro:130,ai:'chase',pats:[{t:'aim',cd:1,n:1,spd:140,dmg:34,r:2.4,col:'#ffb060',life:1}]},
+  shardecho:{name:'Shard Echo',spr:'shardecho',hp:2400,def:8,spd:18,xp:80,r:3.6,aggro:120,ai:'orbit',keep:48,pats:[{t:'aim',cd:1.1,n:2,sp:8,spd:110,dmg:22,r:2.2,col:'#ffd0e0',life:1.1}]},
+  thornbackqueen:{name:'Thornback Queen',spr:'thornbackQueen_p1',hp:2400,def:4,spd:14,xp:340,r:10,scale:24/26,aggro:200,orbit:42,ai:'boss',boss:true,dungeonBoss:true,v30:true,v31:true,phaseCol:'#c8e080',
+    phaseLines:['The queen burrows. She will come up under you.'],
+    phases:[{above:0.5,pats:[]},{above:0,pats:[]}]},
+  tideboundabbot:{name:'Tidebound Abbot',spr:'tideboundAbbot_p1',hp:12500,def:12,spd:12,xp:1400,r:11,scale:28/30,aggro:220,orbit:36,ai:'boss',boss:true,dungeonBoss:true,v30:true,v31:true,phaseCol:'#d8e8f4',
+    phaseLines:['The tide climbs. Flooded lanes will slow you.','Only the inner ledge is still dry.'],
+    phases:[{above:0.66,pats:[]},{above:0.33,pats:[]},{above:0,pats:[]}]},
+  astromancer:{name:'Astromancer',spr:'astromancer_p1',hp:44000,def:22,spd:14,xp:3600,r:12,scale:30/30,aggro:260,orbit:40,ai:'boss',boss:true,dungeonBoss:true,v30:true,v31:true,phaseCol:'#d0d8ff',
+    phaseLines:['Stand in the pale arc. The red arc burns.','A second ring turns against you.','The stars fall.'],
+    phases:[{above:0.75,pats:[]},{above:0.5,pats:[]},{above:0.25,pats:[]},{above:0,pats:[]}]},
+  heartoftheshard:{name:'Heart of the Shard',spr:'heartOfShard_p1',hp:160000,def:32,spd:12,xp:12000,r:13,scale:32/34,aggro:280,orbit:34,ai:'boss',boss:true,dungeonBoss:true,v30:true,v31:true,phaseCol:'#ff8ab0',
+    phaseLines:['An echo of Old Tideclaw answers.','An echo of the Hex Matriarch answers.','An echo of the Rime Lich answers.','The arena closes in.'],
+    phases:[{above:0.8,pats:[]},{above:0.6,pats:[]},{above:0.4,pats:[]},{above:0.2,pats:[]},{above:0,pats:[]}]},
+  drownedkraken:{name:'Drowned Kraken',short:'Kraken',spr:'drownedkraken',hp:4400,def:6,spd:12,xp:360,r:5,scale:27/26,event:true,zone:6,portal:'reliquary',phaseCol:'#9a5ad8',music:'evtKraken',
+    announce:'A Drowned Kraken rises off the Drowned Coast!',fall:'The Drowned Kraken sinks',
+    ai:'orbit',keep:32,pats:[{t:'ring',cd:2.2,n:10,spd:52,dmg:11,r:2.3,col:'#5ec8e0',life:2,slow:1.4},{t:'aim',cd:1.5,n:3,sp:12,spd:78,dmg:12,r:2.2,col:'#d0f0ff',life:1.4}]},
+  thornwoodtreant:{name:'Thornwood Treant',short:'Treant',spr:'thornwoodtreant',hp:10800,def:13,spd:9,xp:780,r:5,scale:27/26,event:true,zone:1,portal:'warren',phaseCol:'#d84a5a',music:'evtTreant',
+    announce:'A Thornwood Treant wakes in the Greenmarch!',fall:'The Thornwood Treant takes root',
+    ai:'wander',pats:[{t:'aim',cd:1.4,n:4,sp:12,spd:72,dmg:20,r:2.4,col:'#c8e080',life:1.5,slow:1.5},{t:'ring',cd:2.3,n:10,spd:48,dmg:18,r:2.5,col:'#6aaa40',life:2}]},
+  ashenphoenix:{name:'Ashen Phoenix',short:'Phoenix',spr:'ashenphoenix',hp:21000,def:15,spd:26,xp:1300,r:5,scale:27/26,event:true,zone:2,portal:'cinderhive',phaseCol:'#e89a6a',music:'evtPhoenix',
+    announce:'An Ashen Phoenix kindles over the Ashen Wilds!',fall:'The Ashen Phoenix goes to ash',
+    ai:'dash',keep:10,pats:[{t:'spiral',cd:0.18,arms:3,rot:0.3,spd:88,dmg:30,r:2.2,col:'#ff6a28',life:1.6,burst:1.3,rest:0.9},{t:'aim',cd:1.2,n:3,sp:8,spd:130,dmg:32,r:2.2,col:'#ffd060',life:1.1}]},
+  crystalsentinel:{name:'Crystal Sentinel',short:'Sentinel',spr:'crystalsentinel',hp:34000,def:24,spd:11,xp:2100,r:5,scale:27/26,event:true,zone:7,portal:'observatory',phaseCol:'#ff8ad8',music:'evtSentinel',
+    announce:'A Crystal Sentinel wakes in the Shard Highlands!',fall:'The Crystal Sentinel stills',
+    ai:'keep',keep:34,pats:[{t:'aim',cd:1.05,n:4,sp:7,spd:140,dmg:46,r:2.3,col:'#ffffff',life:1.15},{t:'ring',cd:1.8,n:14,spd:68,dmg:42,r:2.4,col:'#c8b8ff',life:1.9},{t:'gap',cd:1.7,n:16,gap:4,rot:0.3,spd:74,dmg:40,r:2.3,col:'#9ad8ff',life:1.8}]}
+});
+['drownedkraken','thornwoodtreant','ashenphoenix','crystalsentinel'].forEach(id=>{if(EVENT_ORDER.indexOf(id)<0)EVENT_ORDER.push(id);});
+EN.echoTide={name:'Echo of Old Tideclaw',spr:'tideclaw_echo',hp:700,def:2,spd:16,xp:0,r:7,scale:24/26,aggro:200,ai:'orbit',keep:40,echo:true,pats:[{t:'aim',cd:1.5,n:3,sp:14,spd:70,dmg:8,r:2.6,col:'#ffb070',life:1.5},{t:'ring',cd:2.4,n:8,spd:46,dmg:7,r:2.6,col:'#7ee0c8',life:1.8,slow:1.2}]};
+EN.echoHex={name:'Echo of the Hex Matriarch',spr:'hexmatron_echo',hp:1400,def:4,spd:14,xp:0,r:8,scale:24/26,aggro:200,ai:'orbit',keep:42,echo:true,pats:[{t:'aim',cd:1.35,n:3,sp:10,spd:86,dmg:12,r:2.5,col:'#d8a0ff',life:1.4},{t:'ring',cd:2.2,n:8,spd:50,dmg:10,r:2.6,col:'#b46aff',life:1.8}]};
+EN.echoLich={name:'Echo of the Rime Lich',spr:'rimeLich_p1_echo',hp:2800,def:6,spd:12,xp:0,r:8,scale:24/26,aggro:220,ai:'orbit',keep:44,echo:true,pats:[{t:'ring',cd:1.5,n:10,spd:58,dmg:14,r:2.4,col:'#c8ecff',life:1.7,slow:1.1},{t:'aim',cd:1.4,n:2,sp:8,spd:80,dmg:12,r:2.3,col:'#ffffff',life:1.2}]};
+EN.echoKing={name:'Echo of the Mega King',spr:'megaking_p1_echo',hp:4200,def:10,spd:12,xp:0,r:8,scale:26/34,aggro:220,ai:'keep',keep:48,echo:true,pats:[{t:'gap',cd:1.8,n:14,gap:4,rot:0.25,spd:64,dmg:16,r:2.3,col:'#ff4fa8',life:1.6},{t:'aim',cd:1.3,n:3,sp:8,spd:100,dmg:18,r:2.3,col:'#ffd34a',life:1.15}]};
+EN.mossgrub={name:'Mossgrub',spr:'mossgrub',hp:120,def:1,spd:14,xp:18,r:3.2,aggro:90,ai:'wander',pats:[{t:'aim',cd:1.6,n:1,spd:70,dmg:8,r:2.3,col:'#9ad060',life:1.4,slow:1.2}]};
+EN.barkmite={name:'Barkmite',spr:'barkmite',hp:160,def:2,spd:16,xp:22,r:3.4,aggro:90,ai:'chase',pats:[{t:'aim',cd:1.4,n:1,spd:80,dmg:10,r:2.4,col:'#c8a060',life:1.3}]};
+EN.sporecap={name:'Sporecap',spr:'sporecap',hp:140,def:1,spd:8,xp:20,r:3.4,aggro:100,ai:'keep',keep:1,pats:[{t:'ring',cd:2.2,n:6,spd:40,dmg:8,r:2.4,col:'#d8ff6a',life:1.6}]};
+EN.thornpup={name:'Thornpup',spr:'thornpup',hp:130,def:1,spd:18,xp:18,r:3.2,aggro:96,ai:'chase',pats:[{t:'aim',cd:1.3,n:1,spd:90,dmg:9,r:2.2,col:'#8ab84a',life:1.2}]};
+EN.tidemonk={name:'Tide Monk',spr:'tidemonk',hp:480,def:6,spd:14,xp:60,r:3.8,aggro:110,ai:'keep',keep:60,pats:[{t:'aim',cd:1.3,n:2,sp:8,spd:90,dmg:18,r:2.4,col:'#d8e8f0',life:1.3}]};
+EN.censerwisp={name:'Censer Wisp',spr:'censerwisp',hp:360,def:4,spd:22,xp:52,r:3.4,aggro:120,ai:'orbit',keep:56,pats:[{t:'aim',cd:1.1,n:1,spd:100,dmg:16,r:2.2,col:'#ffe9a0',life:1.2}]};
+EN.reefknight={name:'Reef Knight',spr:'reefknight',hp:560,def:8,spd:12,xp:64,r:4,aggro:90,ai:'chase',pats:[{t:'aim',cd:1.45,n:2,sp:10,spd:70,dmg:16,r:2.6,col:'#f0d0a0',life:1.4}]};
+EN.astralacolyte={name:'Astral Acolyte',spr:'astralacolyte',hp:4200,def:12,spd:16,xp:240,r:4,aggro:140,ai:'orbit',keep:70,pats:[{t:'aim',cd:1.1,n:2,sp:8,spd:130,dmg:36,r:2.3,col:'#e0e8ff',life:1.15}]};
+EN.orrerydrone={name:'Orrery Drone',spr:'orrerydrone',hp:3000,def:8,spd:24,xp:200,r:3.4,aggro:140,ai:'orbit',keep:48,pats:[{t:'aim',cd:0.9,n:1,spd:140,dmg:30,r:2.2,col:'#8ab4ff',life:1}]};
+EN.cometling={name:'Cometling',spr:'cometling',hp:3600,def:10,spd:22,xp:220,r:3.6,aggro:130,ai:'chase',pats:[{t:'aim',cd:1,n:1,spd:140,dmg:34,r:2.4,col:'#ffb060',life:1}]};
+EN.voidmoth={name:'Void Moth',spr:'voidmoth',hp:2800,def:6,spd:26,xp:180,r:3.4,aggro:140,ai:'orbit',keep:60,pats:[{t:'aim',cd:0.85,n:2,sp:8,spd:130,dmg:28,r:2.2,col:'#c8b0ff',life:1}]};
+EN.heartshard={name:'Heart Shard',spr:'heartshard',hp:2400,def:8,spd:18,xp:80,r:3.6,aggro:120,ai:'orbit',keep:48,pats:[{t:'aim',cd:1.1,n:2,sp:8,spd:110,dmg:22,r:2.2,col:'#ffd0e0',life:1.1}]};
+EN.shardhound={name:'Shard Hound',spr:'shardhound',hp:2800,def:10,spd:26,xp:90,r:3.8,aggro:140,ai:'chase',pats:[{t:'aim',cd:0.9,n:2,sp:8,spd:130,dmg:24,r:2.3,col:'#ff8ab0',life:1}]};
+EN.coreleech={name:'Core Leech',spr:'coreleech',hp:2000,def:6,spd:16,xp:70,r:3.4,aggro:110,ai:'chase',pats:[{t:'aim',cd:1.2,n:1,spd:100,dmg:20,r:2.3,col:'#ff4fa8',life:1.2}]};
+EN.echowisp={name:'Echo Wisp',spr:'echowisp',hp:1800,def:4,spd:22,xp:64,r:3.2,aggro:130,ai:'orbit',keep:56,pats:[{t:'aim',cd:1,n:1,spd:120,dmg:18,r:2.2,col:'#b48aff',life:1}]};
+
+Object.assign(DUNGEONS,{
+  warren:{id:'warren',name:'Mossbark Warren',enemy:null,portalFrom:['wolf','dire','treant','bandit','moss'],portalRate:0.03,
+    keyName:'Mossbark Warren Key',blurb:'A thorn warren under the Greenmarch.',lore:'The Thornback Queen grows the walls back as fast as you cut them.',
+    utName:'Thornback Hide',boss:'thornbackqueen',theme:'warren',keySpr:'keyMossbark',portalSpr:'portalWarren',col:'#8fd060',loreCol:'#e4f0a0',
+    music:'warren',musicBoss:'warrenBoss',bossHear:200,fallLine:'THE THORNBACK QUEEN ROOTS',tier:'early',
+    mapBlurb:'Branching dens. Vines grow back across the paths. The gold portal leaves when the Queen falls.',
+    legend:['#8fd060','Thornback Queen','#3a6828','Vines'],inspired:'Forbidden Jungle, as a warren',
+    loot:{bossHi:0.5,bossN:[1,2],bossTier:[2,4],hp:0.65,mp:0.4,elixir:0.18,elixir2:0,ut:0.14,key:0.07,minP:0.24,minTier:[1,3],minHp:0.3,chest:[2,4],chestHp:0.5}},
+  reliquary:{id:'reliquary',name:'Sunken Reliquary',enemy:null,portalFrom:COAST.slice(),portalRate:0.02,
+    keyName:'Sunken Reliquary Key',blurb:'A drowned chapel off the Drowned Coast.',lore:'The Tidebound Abbot preaches from whatever stone the water has not taken.',
+    utName:"Abbot's Censer",boss:'tideboundabbot',theme:'reliquary',keySpr:'keyReliquary',portalSpr:'portalReliquary',col:'#d8e8f4',loreCol:'#ffe9a0',
+    music:'reliquary',musicBoss:'reliquaryBoss',bossHear:220,fallLine:'THE TIDEBOUND ABBOT IS SILENT',tier:'mid',
+    mapBlurb:'Ledges around a rising pool. Flooded lanes slow you. The gold portal leaves when the Abbot falls.',
+    legend:['#d8e8f4','Tidebound Abbot','#3a88a0','Flood'],inspired:'Ocean Trench, as a chapel',
+    loot:{bossHi:0.55,bossN:[2,3],bossTier:[3,5],hp:0.7,mp:0.5,elixir:0.35,elixir2:0.12,ut:0.12,key:0.07,minP:0.3,minTier:[2,4],minHp:0.28,chest:[3,5],chestHp:0.5}},
+  observatory:{id:'observatory',name:'Starfall Observatory',enemy:null,portalFrom:HIGH.slice(),portalRate:0.02,
+    keyName:'Starfall Observatory Key',blurb:'A star tower in the Shard Highlands.',lore:'The Astromancer draws rings of sky and tells you where not to stand.',
+    utName:'Starchart Staff',boss:'astromancer',theme:'observatory',keySpr:'keyObservatory',portalSpr:'portalObservatory',col:'#c8d4ff',loreCol:'#fff0c0',
+    music:'observatory',musicBoss:'observatoryBoss',bossHear:240,fallLine:'THE ASTROMANCER SETS',tier:'late',
+    mapBlurb:'An open ring of stone. Pale arcs are safe. The gold portal leaves when the Astromancer falls.',
+    legend:['#c8d4ff','Astromancer','#ff6080','Stars'],inspired:'The Puppet Theatre, as an observatory',
+    loot:{bossHi:0.6,bossN:[2,3],bossTier:[5,7],hp:0.75,mp:0.55,elixir:0.6,elixir2:0.28,ut:0.12,key:0.07,minP:0.34,minTier:[4,6],minHp:0.26,chest:[5,7],chestHp:0.48}},
+  core:{id:'core',name:'Shatterheart Core',enemy:null,portalFrom:null,portalRate:0,
+    keyName:'Shatterheart Core Key',blurb:'The heart under the throne, past the Mega King.',lore:'It remembers every crown that broke here, and it calls them back smaller.',
+    utName:'Shardbound Edge',boss:'heartoftheshard',theme:'core',keySpr:'keyShatterheart',portalSpr:'portalShatter',col:'#ff8ab0',loreCol:'#d0f4ff',
+    music:'core',musicBoss:'coreBoss',bossHear:260,fallLine:'THE HEART OF THE SHARD BREAKS',tier:'end',
+    mapBlurb:'One heart-shaped hall. Echoes of old bosses. The room shrinks at the end. The gold portal leaves when the Heart falls.',
+    legend:['#ff8ab0','Heart of the Shard','#7af0ff','Crystal'],inspired:'The Shatters, as a heart',
+    loot:{bossHi:1,bossN:[2,3],bossTier:[6,7],hp:0.85,mp:0.7,elixir:0.9,elixir2:0.55,ut:0.16,key:0,minP:0.36,minTier:[5,7],minHp:0.24,chest:[6,7],chestHp:0.5}}
+});
+
+const _ds31=dungeonSetOf,_dw31=dunIsWall,_dk31=dunKind;
+dungeonSetOf=function(wd){
+  const th=wd&&wd.theme;
+  if(th==='warren')return 'warren';
+  if(th==='reliquary')return 'reliquary';
+  if(th==='observatory')return 'observatory';
+  if(th==='core')return 'core';
+  return _ds31(wd);
+};
+dunIsWall=function(set,wd,tx,ty){
+  if(set==='warren')return _dw31('hexmire',wd,tx,ty);
+  if(set==='reliquary')return _dw31('tideclaw',wd,tx,ty);
+  if(set==='observatory')return _dw31('void',wd,tx,ty);
+  if(set==='core')return _dw31('coil',wd,tx,ty);
+  return _dw31(set,wd,tx,ty);
+};
+dunKind=function(set,wd,tx,ty){
+  const base=set==='warren'?'hexmire':set==='reliquary'?'tideclaw':set==='observatory'?'void':set==='core'?'coil':null;
+  const k=base?_dk31(base,wd,tx,ty):_dk31(set,wd,tx,ty);
+  const props=DUNGEON_TILES[set]&&DUNGEON_TILES[set].props;
+  if(k&&props&&!props[k])return null;
+  return k;
+};
+
+function genWarren(){
+  const w=68,h=72,wall=T_HWALL,floor=T_HFLOOR,tiles=new Uint8Array(w*h);
+  tiles.fill(wall);
+  carveRect(tiles,w,h,28,58,40,68,floor);
+  carveRect(tiles,w,h,31,28,37,60,floor);
+  carveRect(tiles,w,h,8,46,32,54,floor);
+  carveRect(tiles,w,h,36,46,60,54,floor);
+  carveRect(tiles,w,h,10,30,26,40,floor);
+  carveRect(tiles,w,h,42,30,58,40,floor);
+  carveRect(tiles,w,h,16,8,52,24,floor);
+  const wd=mkDun('warren',w,h,tiles);
+  wd.spawn={x:34*TS,y:64*TS};wd.exit={x:34*TS,y:62*TS};wd.anchor={x:34*TS,y:14*TS};
+  wd.vines=[];
+  const mark=(x0,x1,y0,y1)=>{for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)if(tiles[y*w+x]===floor)wd.vines.push({x,y});};
+  mark(32,36,40,46);mark(14,20,48,52);mark(48,54,48,52);mark(33,35,26,32);
+  wd.block={};
+  const vineCycle=['cut','sprout','half','full'];
+  wd.vines.forEach((v,i)=>{v.st=vineCycle[i%4];v.t=(i%5)*0.2;});
+  wd.vineOn=false;
+  wd.rooms=[{x0:28,y0:58,x1:40,y1:68},{x0:16,y0:8,x1:52,y1:24}];
+  [['mossgrub',16,50],['barkmite',52,50],['sporecap',18,34],['thornpup',50,34],['mossgrub',24,16]].forEach(s=>wd.encounters.push({type:s[0],x:s[1]*TS,y:s[2]*TS,n:2}));
+  renderWorld(wd);return wd;
+}
+function genReliquary(){
+  const w=72,h=80,wall=T_BWALL,floor=T_BFLOOR,pool=T_BPOOL,tiles=new Uint8Array(w*h);
+  tiles.fill(wall);
+  carveRect(tiles,w,h,30,66,42,76,floor);
+  carveRect(tiles,w,h,30,36,42,68,floor);
+  carveRect(tiles,w,h,16,34,56,46,floor);
+  carveRect(tiles,w,h,18,46,30,62,floor);
+  carveRect(tiles,w,h,42,46,54,62,floor);
+  carveRect(tiles,w,h,8,48,18,60,floor);
+  carveRect(tiles,w,h,54,48,64,60,floor);
+  carveRect(tiles,w,h,16,20,28,34,floor);
+  carveRect(tiles,w,h,44,20,56,34,floor);
+  carveRect(tiles,w,h,26,14,46,34,pool);
+  carveRect(tiles,w,h,28,16,44,30,floor);
+  const wd=mkDun('reliquary',w,h,tiles);
+  wd.spawn={x:36*TS,y:72*TS};wd.exit={x:36*TS,y:70*TS};wd.anchor={x:36*TS,y:22*TS};
+  wd.floodLevel=0;
+  wd.ledges={outer:[],mid:[],inner:[],moat1:[],moat2:[]};
+  for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){
+    const t=tiles[y*w+x];
+    if(t===wall)continue;
+    const key=x+','+y;
+    const dais=x>=28&&x<=44&&y>=16&&y<=30&&t!==pool;
+    const nave=x>=30&&x<=42&&y>=36&&y<=68;
+    const aisle=(x>=18&&x<30&&y>=46&&y<=62)||(x>42&&x<=54&&y>=46&&y<=62);
+    const chapel=(x>=8&&x<18&&y>=48&&y<=60)||(x>54&&x<=64&&y>=48&&y<=60)||(x>=16&&x<=28&&y>=20&&y<=34)||(x>=44&&x<=56&&y>=20&&y<=34);
+    const transept=y>=34&&y<=46&&x>=16&&x<=56&&!nave&&!dais;
+    if(dais)wd.ledges.inner.push(key);
+    else if(t===pool)wd.ledges.moat1.push(key);
+    else if(nave)wd.ledges.mid.push(key);
+    else if(transept)wd.ledges.moat2.push(key);
+    else if(aisle||chapel)wd.ledges.outer.push(key);
+    else wd.ledges.outer.push(key);
+  }
+  wd.rooms=[{x0:30,y0:66,x1:42,y1:76},{x0:30,y0:36,x1:42,y1:68},{x0:16,y0:34,x1:56,y1:46},{x0:8,y0:48,x1:18,y1:60},{x0:54,y0:48,x1:64,y1:60},{x0:28,y0:16,x1:44,y1:30}];
+  [['tidemonk',12,54],['reefknight',60,54],['censerwisp',22,26],['tidemonk',50,26],['reefknight',36,52]].forEach(s=>wd.encounters.push({type:s[0],x:s[1]*TS,y:s[2]*TS,n:2}));
+  renderWorld(wd);return wd;
+}
+function genObservatory(){
+  const w=60,h=60,wall=T_VWALL,floor=T_VFLOOR,tiles=new Uint8Array(w*h);
+  tiles.fill(wall);
+  const cx=30,cy=30;
+  for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){
+    const d=Math.hypot(x-cx,y-cy);
+    if(d<24)tiles[y*w+x]=floor;
+    if(Math.abs(d-8)<0.8||Math.abs(d-14)<0.8||Math.abs(d-20)<0.8)tiles[y*w+x]=T_VRUNE;
+  }
+  carveRect(tiles,w,h,28,50,32,56,floor);
+  const wd=mkDun('observatory',w,h,tiles);
+  wd.spawn={x:30*TS,y:53*TS};wd.exit={x:30*TS,y:51*TS};wd.anchor={x:30*TS,y:30*TS};
+  wd.stars={cx:30*TS,cy:30*TS,base:0.4,spin:0.35,gap:1.35};
+  wd.meteors=[];
+  wd.rooms=[{x0:8,y0:8,x1:52,y1:52}];
+  [['astralacolyte',18,22],['cometling',42,20],['orrerydrone',20,40],['voidmoth',40,40]].forEach(s=>wd.encounters.push({type:s[0],x:s[1]*TS,y:s[2]*TS,n:2}));
+  renderWorld(wd);return wd;
+}
+function genCore(){
+  const w=62,h=62,wall=T_SWALL,floor=T_SFLOOR,tiles=new Uint8Array(w*h);
+  tiles.fill(wall);
+  const cx=31,cy=31;
+  for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){
+    const dx=Math.abs(x-cx),dy=Math.abs(y-cy);
+    if(dx/22+dy/16<1.15)tiles[y*w+x]=floor;
+  }
+  carveRect(tiles,w,h,28,52,34,58,floor);
+  const wd=mkDun('core',w,h,tiles);
+  wd.spawn={x:31*TS,y:55*TS};wd.exit={x:31*TS,y:53*TS};wd.anchor={x:31*TS,y:31*TS};
+  wd.cxT=31;wd.cyT=31;wd.shrinkR=24;wd.shrinkMin=9;
+  wd.rooms=[{x0:10,y0:12,x1:52,y1:50}];
+  [['heartshard',20,28],['shardhound',42,28],['coreleech',24,40],['echowisp',40,40]].forEach(s=>wd.encounters.push({type:s[0],x:s[1]*TS,y:s[2]*TS,n:1}));
+  renderWorld(wd);return wd;
+}
+function drawV31Fx(){
+  if(!world)return;
+  if(world.vines&&SPR.vineWall){
+    for(const v of world.vines){
+      const art=SPR.vineWall[v.st||'sprout'];
+      if(art)drawSpr(art,v.x*TS,v.y*TS,TS,TS);
+    }
+  }
+  if(world.ledges&&SPR.floodLane){
+    const lv=world.floodLevel|0,fr=Math.floor(time*3)%2;
+    const kindOf=function(which){
+      if(which==='inner')return 'ledge';
+      if(which==='moat1')return 'flooded';
+      if(which==='moat2')return lv>=1?'flooded':'shallow';
+      if(which==='outer')return lv>=2?'flooded':lv>=1?'shallow':'ledge';
+      return lv>=2?'flooded':lv>=1?'damp':'ledge';
+    };
+    const paint=function(list,kind){
+      if(!list)return;
+      let art=kind==='ledge'&&SPR.dryLedge?SPR.dryLedge.top:SPR.floodLane[kind];
+      if(Array.isArray(art))art=art[fr]||art[0];
+      if(!art)return;
+      for(const k of list){const p=k.split(',');drawSpr(art,+p[0]*TS,+p[1]*TS,TS,TS);}
+    };
+    paint(world.ledges.inner,kindOf('inner'));
+    paint(world.ledges.mid,kindOf('mid'));
+    paint(world.ledges.outer,kindOf('outer'));
+    paint(world.ledges.moat2,kindOf('moat2'));
+    paint(world.ledges.moat1,kindOf('moat1'));
+  }
+  if(world.stars&&world.boss&&world.boss.type==='astromancer'&&SPR.starSafe&&SPR.starDanger){
+    const st=world.stars,cx=st.cx,cy=st.cy,fi=Math.floor(time*6)%4;
+    for(const ring of starRings(world.boss.phase|0)){
+      const safe=(st.base+ring.off+time*ring.spin*ring.dir+TAU*8)%TAU;
+      const n=Math.max(14,Math.round(ring.r/7));
+      for(let i=0;i<n;i++){
+        const a=i*TAU/n,rel=(a-safe+TAU*8)%TAU,on=rel<=ring.gap;
+        const sp=(on?SPR.starSafe:SPR.starDanger)[fi];
+        if(sp)drawSpr(sp,cx+Math.cos(a)*ring.r-10,cy+Math.sin(a)*ring.r-10,20,20);
+      }
+    }
+  }
+  if(world.meteors){
+    for(const m of world.meteors){
+      const warn=Math.max(0,Math.min(3,Math.floor(((0.9-(m.t==null?0:m.t))/0.9)*4)));
+      if(SPR.impactWarn&&SPR.impactWarn[warn]){ctx.globalAlpha=0.8;drawSpr(SPR.impactWarn[warn],m.x-m.r,m.y-m.r,m.r*2,m.r*2);ctx.globalAlpha=1;}
+      if(SPR.meteor&&SPR.meteor.length){
+        const mf=SPR.meteor[Math.floor(time*10)%SPR.meteor.length];
+        const drop=Math.max(0,Math.min(1,(0.9-(m.t==null?0:m.t))/0.9));
+        drawSpr(mf,m.x-8,m.y-22-(1-drop)*36,16,22);
+      }
+    }
+  }
+  if(world.craters&&SPR.meteorCrater){
+    for(const c of world.craters){
+      ctx.globalAlpha=Math.max(0,Math.min(1,(c.t||0)/6));
+      drawSpr(SPR.meteorCrater,c.x-8,c.y-8,16,16);
+      ctx.globalAlpha=1;
+    }
+  }
+  if(world.shrinking&&world.anchor&&SPR.arenaEdge){
+    const R=(world.shrinkR||10)*TS,blink=Math.floor(time*6)%2;
+    let art=(SPR.arenaEdge.crumbling&&SPR.arenaEdge.crumbling[blink])||SPR.arenaEdge.cracked;
+    if(world.shrinkR<=(world.shrinkMin||9)+2)art=(SPR.arenaEdge.void&&SPR.arenaEdge.void[blink])||art;
+    if(art)for(const rad of [R,R-10]){
+      if(rad<16)continue;
+      const n=Math.max(24,Math.round(rad/4));
+      for(let i=0;i<n;i++){
+        const a=i*TAU/n;
+        drawSpr(art,world.anchor.x+Math.cos(a)*rad-6,world.anchor.y+Math.sin(a)*rad-6,12,12);
+      }
+    }
+  }
+}
+function starRings(phase){
+  if(phase<=0)return [{r:48,spin:0.2,gap:2.6,dir:1,off:0.2}];
+  if(phase===1)return [{r:56,spin:1.45,gap:0.7,dir:1,off:0}];
+  if(phase===2)return [{r:36,spin:0.9,gap:1.05,dir:1,off:0},{r:70,spin:0.9,gap:1.05,dir:-1,off:2.1}];
+  return [];
+}
+function carveShrink(wd){
+  if(!wd||!wd.shrinking)return;
+  const R=wd.shrinkR||12;
+  let changed=false;
+  for(let y=2;y<wd.h-2;y++)for(let x=2;x<wd.w-2;x++){
+    if(Math.hypot(x-wd.cxT,y-wd.cyT)>R&&wd.tiles[y*wd.w+x]!==T_SWALL){wd.tiles[y*wd.w+x]=T_SWALL;changed=true;}
+  }
+  if(changed&&typeof refreshDungeon==='function')refreshDungeon(wd);
+}
+function applyFlood(wd,level){
+  if(!wd||!wd.ledges)return;
+  const floor=T_BFLOOR,pool=T_BPOOL,w=wd.w;
+  function set(list,t){for(const k of list){const p=k.split(',');const x=+p[0],y=+p[1];if(wd.tiles[y*w+x]!==T_BWALL)wd.tiles[y*w+x]=t;}}
+  set(wd.ledges.outer,level>=1?pool:floor);
+  set(wd.ledges.mid,level>=2?pool:floor);
+  set(wd.ledges.inner,floor);
+  set(wd.ledges.moat1,pool);
+  set(wd.ledges.moat2,level>=1?pool:floor);
+  wd.floodLevel=level;
+  refreshDungeon(wd);
+}
+function vineSolid(st){return st==='half'||st==='full';}
+function syncVines(wd){
+  if(!wd||!wd.vines)return;
+  wd.block=wd.block||{};
+  const px=P?Math.floor(P.x/TS):-1,py=P?Math.floor(P.y/TS):-1;
+  let solid=0;
+  for(const v of wd.vines){
+    const key=v.x+','+v.y;
+    if(vineSolid(v.st)&&!(v.x===px&&v.y===py)){wd.block[key]=1;solid++;}
+    else delete wd.block[key];
+  }
+  wd.vineOn=solid>0;
+}
+function applyVines(wd,closed){
+  if(!wd||!wd.vines)return;
+  for(const v of wd.vines){v.st=closed?'full':'cut';v.t=0;}
+  syncVines(wd);
+}
+function dropEchoes(){
+  if(!world)return;
+  for(const o of world.enemies.slice())if(o.echo){o.dead=true;const i=world.enemies.indexOf(o);if(i>=0)world.enemies.splice(i,1);}
+}
+function spawnEcho(type,x,y){
+  dropEchoes();
+  const e=spawnEnemy(world,type,x,y,0,false);
+  e.echo=true;e.noLoot=true;e.homeX=x;e.homeY=y;
+  return e;
+}
+
+const _enterD31=enterDungeon;
+enterDungeon=function(id,seed){
+  clearToasts();
+  if(P)P.featherUsed=false;
+  if(id!=='warren'&&id!=='reliquary'&&id!=='observatory'&&id!=='core')return _enterD31(id,seed);
+  if(seed==null)seed=(Math.random()*0x7fffffff)|0;
+  dungeon=id==='warren'?genWarren():id==='reliquary'?genReliquary():id==='observatory'?genObservatory():genCore();
+  world=dungeon;P.x=dungeon.spawn.x;P.y=dungeon.spawn.y;clearBullets();
+  for(const s of dungeon.encounters)for(let i=0;i<(s.n||1);i++)spawnEnemy(dungeon,s.type,s.x+rand(-8,8),s.y+rand(-8,8),0,false);
+  dungeon.boss=spawnEnemy(dungeon,DUNGEONS[id].boss,dungeon.anchor.x,dungeon.anchor.y,0,false);
+  dungeon.boss.ax=dungeon.anchor.x;dungeon.boss.ay=dungeon.anchor.y;
+  dungeon.boss.shield=false;dungeon.boss.phase=-1;dungeon.boss.v31Ph=-1;
+  quest=null;questT=0;AUD.portal();
+  const d=DUNGEONS[id];
+  toast('Entered '+d.name,d.col);if(d.lore)toast(d.lore,d.loreCol);saveGame();
+};
+
+/* items — ids match UT_ART_V31 */
+function utItem(it,id){it.utId=id;it.sprId=id;it.tier=8;return it;}
+function mkThornbackHide(){
+  const it=mkArmor('leather',4);
+  return utItem(Object.assign(it,{name:'Thornback Hide',dungeonUt:true,utSource:'warren',def:14,hp:16,regen:2}),'thornbackhide');
+}
+function mkAbbotCenser(){
+  const it=mkAbility('priest',5);
+  return utItem(Object.assign(it,{name:"Abbot's Censer",dungeonUt:true,utSource:'reliquary',heal:290,extraCost:22}),'abbotcenser');
+}
+function mkStarchart(){
+  const it=mkWeapon('staff',6);
+  return utItem(Object.assign(it,{name:'Starchart Staff',dungeonUt:true,utSource:'observatory',dmin:40,dmax:62,shots:1,spread:0,range:108,speed:186,rate:1,r:2.5,col:'#d6f4ff',shot:'dot',split3:true,childMin:22,childMax:32}),'starchartstaff');
+}
+function mkKrakenInk(){
+  return utItem({id:itemId++,kind:'ring',tier:8,name:'Kraken Ink Ring',eventUt:true,utSource:'drownedkraken',st:{spd:3,def:1,hp:16}},'krakenink');
+}
+function mkPhoenixFeather(){
+  return utItem({id:itemId++,kind:'ring',tier:8,name:'Phoenix Feather',eventUt:true,utSource:'ashenphoenix',revive:true,st:{vit:6,hp:24}},'phoenixfeather');
+}
+function mkHeartwood(){
+  const it=mkAbility('knight',4);
+  return utItem(Object.assign(it,{name:'Heartwood Aegis',eventUt:true,utSource:'thornwoodtreant',fx:{stun:2.2,bossStun:0.85}}),'heartwoodshield');
+}
+function mkPrismBow(){
+  const it=mkWeapon('bow',7);
+  return utItem(Object.assign(it,{name:'Prism Warden Bow',eventUt:true,utSource:'observatory',dmin:74,dmax:106,shots:3,spread:8,pierce:true,range:150,speed:230,rate:0.85,r:2.1,col:'#e8f8ff',shot:'arrow',fx:{slow:1.6}}),'prismwardenbow');
+}
+function mkShardEdge(){
+  const it=mkWeapon('sword',7);
+  return utItem(Object.assign(it,{name:'Shardbound Edge',dungeonUt:true,utSource:'core',set:'shardbound',dmin:100,dmax:138,shots:1,spread:0,range:58,speed:172,rate:1.05,r:4.2,col:'#d0f4ff',shot:'slash'}),'shardboundedge');
+}
+function mkShardAegis(){
+  const it=mkAbility('knight',5);
+  return utItem(Object.assign(it,{name:'Shardbound Aegis',dungeonUt:true,utSource:'core',set:'shardbound',fx:{stun:2.5,bossStun:1}}),'shardboundaegis');
+}
+function mkShardPlate(){
+  const it=mkArmor('heavy',7);
+  return utItem(Object.assign(it,{name:'Shardbound Plate',dungeonUt:true,utSource:'core',set:'shardbound',def:27,hp:64}),'shardboundplate');
+}
+function mkShardRing(){
+  return utItem({id:itemId++,kind:'ring',tier:8,name:'Shatterheart Ring',dungeonUt:true,utSource:'core',set:'shardbound',st:{hp:64,def:3}},'shardboundring');
+}
+const SHARD_IDS=['shardboundedge','shardboundaegis','shardboundplate','shardboundring'];
+function shardCount(){
+  if(!P||!P.eq)return 0;
+  let n=0;
+  for(const it of [P.eq.weapon,P.eq.ability,P.eq.armor,P.eq.ring])if(it&&SHARD_IDS.indexOf(it.utId)>=0)n++;
+  return n;
+}
+function shardLine(){
+  const n=shardCount();
+  return n>=4?'Shardbound 4/4  +4 ATT +3 DEF +16 HP':'Shardbound '+n+'/4';
+}
+const _makeUt31=makeDungeonUt;
+makeDungeonUt=function(id){
+  return _makeUt31(id)||(id==='warren'?mkThornbackHide():id==='reliquary'?mkAbbotCenser():id==='observatory'?mkStarchart():id==='core'?mkShardEdge():null);
+};
+const _eff31=eff;
+eff=function(k){
+  let v=_eff31(k);
+  if(shardCount()>=4){if(k==='att')v+=4;if(k==='def')v+=3;if(k==='hp')v+=16;}
+  return v;
+};
+const _abCost31=abCost;
+abCost=function(){const ab=P&&P.eq&&P.eq.ability;return _abCost31()+(ab&&ab.extraCost||0);};
+const _use31=useAbility;
+useAbility=function(){
+  const ab=P&&P.eq&&P.eq.ability;
+  if(!ab||!P)return _use31();
+  if(ab.utId==='abbotcenser'&&P.cls==='priest'){
+    if(P.stun>0){toast('Stunned','#ffd34a');P.abCd=0.25;return;}
+    if(P.abCd>0)return;
+    const cost=abCost();if(P.mp<cost){toast('Not enough MP','#6aa0ff');P.abCd=0.4;return;}
+    P.mp-=cost;P.abCd=0.7;AUD.ability('priest');
+    const heal=ab.heal||290;P.hp=Math.min(eff('hp'),P.hp+heal);
+    addFX(P.x,P.y,4,32,0.45,'#ffe9a0');addDN(P.x,P.y,'+'+heal,'#5aff7a');
+    return;
+  }
+  if(ab.utId==='heartwoodshield'&&P.cls==='knight'){
+    if(P.stun>0){toast('Stunned','#ffd34a');P.abCd=0.25;return;}
+    if(P.abCd>0)return;
+    const cost=abCost();if(P.mp<cost){toast('Not enough MP','#6aa0ff');P.abCd=0.4;return;}
+    P.mp-=cost;P.abCd=0.6;AUD.ability('knight');
+    const am=attMul()*1.84;P.invuln=Math.max(P.invuln,1.15);
+    addFX(P.x,P.y,4,40,0.4,'#8fd16a');
+    for(const e of world.enemies.slice())if(Math.hypot(e.x-P.x,e.y-P.y)<42+e.d.r){applyFx(e,{stun:(e.d.boss||e.d.event)?0.85:2.2,force:true});dmgEnemy(e,(36+P.lvl*4)*am,true);}
+    return;
+  }
+  return _use31();
+};
+const _fw31=fireWeapon;
+fireWeapon=function(w){
+  if(!w||!w.split3||!P)return _fw31(w);
+  P.atkHold=0.16;
+  const am=attMul();
+  addPB(P.x,P.y,P.aim,w.speed,rand(w.dmin,w.dmax)*am,w.r,w.range/w.speed,w.col,false,w.fx,w.shot||'dot',false,{split:1,splitDmg:rand(w.childMin,w.childMax)*am,spd:w.speed});
+  shotsFired++;
+  return 1;
+};
+const _addPB31=addPB;
+addPB=function(x,y,a,spd,dmg,r,life,col,pierce,fx,shape,lethal,extra){
+  const n0=pbN;
+  _addPB31(x,y,a,spd,dmg,r,life,col,pierce,fx,shape,lethal,extra);
+  if(pbN>n0&&extra&&extra.split){const b=PB[pbN-1];b.splitAt=0.28;b.flight=0;b.splitDmg=extra.splitDmg;b.spd=extra.spd||spd;}
+};
+const _step31=stepShot;
+stepShot=function(b,dt){
+  _step31(b,dt);
+  if(!b.splitAt)return;
+  b.flight=(b.flight||0)+dt;
+  if(b.flight<b.splitAt)return;
+  const ang=Math.atan2(b.vy,b.vx),dmg=b.splitDmg||b.dmg*0.5,spd=b.spd||180;
+  b.splitAt=0;b.life=0;
+  for(let k=-1;k<=1;k++)_addPB31(b.x,b.y,ang+k*0.32,spd,dmg,Math.max(1.6,b.r*0.85),0.42,b.col,true,b.fx,b.shape,false,null);
+};
+const _hurt31=hurtPlayer;
+hurtPlayer=function(dmg,from){
+  if(!P||P.invuln>0)return;
+  const ring=P.eq&&P.eq.ring;
+  const d=Math.max(Math.round(dmg*0.15),Math.round(dmg-eff('def')));
+  if(ring&&ring.revive&&!P.featherUsed&&P.hp-d<=0){
+    P.featherUsed=true;P.hp=Math.max(1,Math.round(eff('hp')*0.35));P.invuln=Math.max(P.invuln,1.2);
+    toast('The Phoenix Feather burns. You live.','#ff8a28');
+    addFX(P.x,P.y,4,30,0.45,'#ffd34a');addDN(P.x,P.y,'REBORN','#ffd060');
+    return;
+  }
+  return _hurt31(dmg,from);
+};
+const _dmg31=dmgEnemy;
+dmgEnemy=function(e,raw,isAb,lethal){
+  if(e&&e.type==='ashenphoenix'&&e.egg)return;
+  if(e&&e.type==='ashenphoenix'&&!e.revived&&!lethal&&!e.shield){
+    const dmg=Math.max(Math.round(raw*0.15),Math.round(raw-(e.d.def||0)));
+    if(e.hp-dmg<=0){
+      e.egg=true;e.eggT=2.4;e.hp=Math.max(1,e.hp);e.shield=true;e.sprName='ashenphoenix_egg';
+      return;
+    }
+  }
+  return _dmg31(e,raw,isAb,lethal);
+};
+
+let v31Cat=false;
+const _cat31=itemCatalog;
+itemCatalog=function(){
+  const items=_cat31();
+  if(!v31Cat){
+    v31Cat=true;
+    items.push(tagItem(mkThornbackHide(),'archer'),tagItem(mkAbbotCenser(),'priest'),tagItem(mkStarchart(),'wizard'));
+    items.push(tagItem(mkKrakenInk(),'rings'),tagItem(mkPhoenixFeather(),'rings'),tagItem(mkHeartwood(),'knight'),tagItem(mkPrismBow(),'archer'));
+    items.push(tagItem(mkShardEdge(),'knight'),tagItem(mkShardAegis(),'knight'),tagItem(mkShardPlate(),'knight'),tagItem(mkShardRing(),'rings'));
+    CATALOG=items;items._v31=1;
+  }
+  return items;
+};
+const _lines31=itemLines;
+itemLines=function(it){
+  const L=_lines31(it);
+  if(!it)return L;
+  if(it.utId==='thornbackhide')L.push('About T4 leather. Restores 2 HP each second.');
+  if(it.utId==='abbotcenser')L.push('Heals '+it.heal+', more than a T5 tome, and costs '+it.extraCost+' extra MP.');
+  if(it.utId==='starchartstaff')L.push('About a T6 staff. The bolt splits into 3.');
+  if(it.utId==='krakenink')L.push('A small ring from the coast. +3 SPD, +1 DEF, +16 HP.');
+  if(it.utId==='phoenixfeather')L.push('About a T6 vitality ring. Once each dungeon, it pulls you back from death.');
+  if(it.utId==='heartwoodshield')L.push('A knight shield about T4. A short stun, and less force than a T5 slam.');
+  if(it.utId==='prismwardenbow')L.push('About a T7 bow. Three shots, and they slow.');
+  if(it.set==='shardbound')L.push('Shardbound '+shardCount()+'/4. Four pieces: +4 ATT, +3 DEF, +16 HP.');
+  if(it.utId==='shardboundedge')L.push('A sword just under T7.');
+  if(it.utId==='shardboundaegis')L.push('A knight shield about T5 strength.');
+  if(it.utId==='shardboundplate')L.push('Heavy plate just under T7.');
+  if(it.utId==='shardboundring')L.push('A ring about T7, split between life and defense.');
+  return L;
+};
+const EVENT_UT_31={drownedkraken:mkKrakenInk,thornwoodtreant:mkHeartwood,ashenphoenix:mkPhoenixFeather,crystalsentinel:mkPrismBow};
+const EVENT_KEY_31={drownedkraken:'reliquary',thornwoodtreant:'warren',ashenphoenix:'cinderhive',crystalsentinel:'observatory'};
+const _evLoot31=eventLoot;
+eventLoot=function(e){
+  const items=_evLoot31(e);
+  const mk=e&&EVENT_UT_31[e.type];
+  if(mk&&Math.random()<0.12)items.push(mk());
+  const key=e&&EVENT_KEY_31[e.type];
+  if(key&&Math.random()<0.2)items.push(mkDungeonKey(key));
+  return items;
+};
+const _mega31=megaLoot;
+megaLoot=function(){
+  const items=_mega31();
+  if(Math.random()<0.08)items.push(mkDungeonKey('core'));
+  return items;
+};
+
+/* clear bar: 16, and a full v30 bar stays 12/16 */
+migrateClear=function(p){
+  if(!p||(p.clearVer|0)>=31)return;
+  if((p.clearVer|0)<30){const n=p.realmClear|0;p.realmClear=n>=8?12:n;}
+  if((p.realmClear|0)>16)p.realmClear=16;
+  if((p.realmClear|0)<0)p.realmClear=0;
+  p.clearVer=31;
+};
+clearPct=function(k){const p=clamp(k|0,0,16)/16*100;return Math.abs(p-Math.round(p))<0.05?String(Math.round(p)):p.toFixed(1);};
+clearBarCache={k:-1,c:null};
+clearBarCanvas=function(kills){
+  const k=clamp(kills|0,0,16);
+  if(clearBarCache.k===k&&clearBarCache.c)return clearBarCache.c;
+  const src=(typeof CLEAR_BAR_16!=='undefined')?CLEAR_BAR_16:(typeof CLEAR_BAR_12!=='undefined'?CLEAR_BAR_12:CLEAR_BAR);
+  const arg=(src===CLEAR_BAR)?k/16:k;
+  const c=src.toCanvas(120,arg);
+  clearBarCache={k,c};return c;
+};
+noteRealmClear=function(){
+  if(!realm)return;
+  const n=Math.min(16,(realm.clearKills||0)+1);
+  realm.clearKills=n;clearBarCache={k:-1,c:null};
+  if(P)P.realmClear=n;
+  if(n>=16&&!realm.boss){
+    spawnBoss(realm);
+    toast('The Shardwild is cleared. Morvane, the Hollow Guard rises!','#c46aff');
+    if(toasts.length)toasts[toasts.length-1].life=4.6;
+    AUD.roar();
+  }
+};
+const _enterR31=enterRealm;
+enterRealm=function(){
+  _enterR31();
+  if(P)P.featherUsed=false;
+  if(!realm||!P)return;
+  for(let i=0;i<700;i++){
+    const a=Math.random()*TAU,r=realm.w*TS/2*(0.855+Math.random()*0.07);
+    const x=realm.cx+Math.cos(a)*r,y=realm.cy+Math.sin(a)*r;
+    if(!solidBox(realm,x,y,4)&&zoneAt(realm,x,y)===6){P.x=x;P.y=y;break;}
+  }
+  realm.entry={x:P.x,y:P.y};
+  const n=clamp(P.realmClear|0,0,16);
+  realm.clearKills=n;clearBarCache={k:-1,c:null};
+  if(n<16&&realm.boss&&realm.boss.type==='king'){realm.enemies=realm.enemies.filter(e=>e!==realm.boss);realm.boss=null;}
+  if(n>=16&&!realm.boss)spawnBoss(realm);
+};
+const _hub31=enterHub;
+enterHub=function(){if(P)P.featherUsed=false;return _hub31();};
+
+/* bosses */
+const V31_SPR={
+  thornbackqueen:['thornbackQueen_p1','thornbackQueen_p2'],
+  tideboundabbot:['tideboundAbbot_p1','tideboundAbbot_p2','tideboundAbbot_p3'],
+  astromancer:['astromancer_p1','astromancer_p2','astromancer_p3','astromancer_p4'],
+  heartoftheshard:['heartOfShard_p1','heartOfShard_p2','heartOfShard_p3','heartOfShard_p4','heartOfShard_p5']
+};
+function stepV31Boss(e,dt){
+  if(e.phase!==e.v31Ph){const prev=e.v31Ph;e.v31Ph=e.phase;onV31Phase(e,prev);}
+  const spr=V31_SPR[e.type];
+  if(spr&&!e.burrowAnim&&!e.egg)e.sprName=spr[Math.min(spr.length-1,Math.max(0,e.phase|0))];
+  if(!e.acd)e.acd={a:0.4,b:1.1,c:1.6};
+  const ang=Math.atan2(P.y-e.y,P.x-e.x);
+  const dm=e.dmgMul*(e.weak>0?0.5:1);
+  const tick=(k,cd)=>{e.acd[k]-=dt;if(e.acd[k]>0)return false;e.acd[k]=cd;return true;};
+  if(e.type==='thornbackqueen'){
+    if(e.phase>=1){
+      e.burr=(e.burr||0)+dt;
+      if(!e.under){
+        if(tick('a',1.05))for(let k=0;k<4;k++)addEB(e.x,e.y,ang+(k-1.5)*0.18,100,14*dm,2.4,1.2,'#d8e080',null,e.name);
+        if(e.burr>1.45){e.under=true;e.burr=0;e.shield=true;e.burrowAnim='thornbackQueen_burrow';e.burrowFrame=0;e.burrowAcc=0;}
+      }else{
+        e.burrowAcc=(e.burrowAcc||0)+dt;
+        if(e.burrowAnim==='thornbackQueen_burrow'){
+          if(e.burrowFrame<3&&e.burrowAcc>0.14){e.burrowAcc=0;e.burrowFrame++;}
+          e.x+=(P.x-e.x)*Math.min(1,dt*3.2);
+          e.y+=(P.y-e.y)*Math.min(1,dt*3.2);
+          if(e.burrowFrame>=3&&(e.burr>0.55||Math.hypot(P.x-e.x,P.y-e.y)<14)){
+            e.burrowAnim='thornbackQueen_emerge';e.burrowFrame=0;e.burrowAcc=0;e.x=P.x;e.y=P.y;
+          }
+        }else{
+          if(!e.burrowAnim){e.burrowAnim='thornbackQueen_emerge';e.burrowFrame=0;e.burrowAcc=0;}
+          if(e.burrowAcc>0.16){
+            e.burrowAcc=0;e.burrowFrame++;
+            if(e.burrowFrame===1){
+              for(let k=0;k<12;k++)addEB(e.x,e.y,k*TAU/12,70,16*dm,2.6,1.3,'#c8e080',{slow:1},e.name);
+              addFX(e.x,e.y,4,26,0.3,'#d8f0a0');
+            }
+            if(e.burrowFrame>3){e.burrowAnim=null;e.under=false;e.burr=0;e.shield=false;}
+          }
+        }
+        return {x:0,y:0,sp:0};
+      }
+    }else if(tick('a',1.15)){
+      for(let k=0;k<5;k++)addEB(e.x,e.y,ang+(k-2)*0.16,96,12*dm,2.4,1.25,'#c8e080',null,e.name);
+    }
+  }else if(e.type==='tideboundabbot'){
+    if(e.phase===0&&tick('a',1.2))for(let k=0;k<3;k++)addEB(e.x,e.y,ang+(k-1)*0.18,90,22*dm,2.5,1.3,'#d8e8f4',null,e.name);
+    if(e.phase===1&&tick('b',1.3))for(let k=0;k<10;k++)addEB(e.x,e.y,k*TAU/10+(e.alt||0),60,20*dm,2.6,1.6,'#9ad0e0',{slow:1.2},e.name);
+    if(e.phase>=2&&tick('a',0.85))for(let k=0;k<4;k++)addEB(e.x,e.y,ang+(k-1.5)*0.2,110,26*dm,2.4,1.1,'#ffffff',null,e.name);
+    e.alt=(e.alt||0)+dt*0.4;
+  }else if(e.type==='astromancer'){
+    if(tick('a',e.phase>=3?0.7:1.05))for(let k=0;k<6;k++)addEB(e.x,e.y,ang+(k-2.5)*0.12,120,46*dm,2.3,1.15,'#e8e8ff',null,e.name);
+    if(e.phase>=1&&tick('b',1.6))for(let k=0;k<12;k++)addEB(e.x,e.y,k*TAU/12+time,64,40*dm,2.4,1.5,'#ffd0a0',null,e.name);
+  }else if(e.type==='heartoftheshard'){
+    const fast=e.phase>=4;
+    if(tick('a',fast?0.55:1.05))for(let k=0;k<(fast?8:5);k++)addEB(e.x,e.y,ang+(k-(fast?3.5:2))*0.14,130,62*dm,2.5,1.1,'#ff8ab0',null,e.name);
+    if(tick('b',1.5))for(let k=0;k<14;k++)addEB(e.x,e.y,k*TAU/14+(e.alt||0),58,48*dm,2.6,1.7,'#d0f4ff',null,e.name);
+    e.alt=(e.alt||0)+0.2;
+  }
+  const rad=e.d.orbit||40,spin=time*0.65;
+  return {x:e.ax+Math.cos(spin)*rad-e.x,y:e.ay+Math.sin(spin*1.15)*rad*0.65-e.y,sp:e.d.spd};
+}
+function onV31Phase(e,prev){
+  if(prev!=null&&prev>=0&&e.phase>prev){
+    const line=e.d.phaseLines&&e.d.phaseLines[e.phase-1];
+    if(line)toast(line,e.d.phaseCol||'#fff');
+    AUD.phase();
+  }
+  e.shield=false;e.under=false;
+  if(e.type==='tideboundabbot'&&world&&world.ledges)applyFlood(world,e.phase|0);
+  if(e.type==='astromancer'&&world&&world.stars){
+    world.stars.spin=[0.35,0.55,0.8,1.15][e.phase|0]||0.35;
+    world.stars.gap=[1.5,1.2,0.95,0.8][e.phase|0]||1.2;
+    if(e.phase<3)world.meteors=[];
+  }
+  if(e.type==='heartoftheshard'){
+    const echo=[null,'echoTide','echoHex','echoLich','echoKing'][e.phase|0];
+    if(echo)spawnEcho(echo,e.x+36,e.y);
+    else dropEchoes();
+    if(e.phase>=4&&world){world.shrinking=true;world.shrinkAcc=0;world.shrinkR=12;carveShrink(world);}
+    else if(world)world.shrinking=false;
+  }
+}
+const _stepBoss31=window.stepV30Boss;
+window.stepV30Boss=function(e,dt){
+  if(e&&e.d&&e.d.v31)return stepV31Boss(e,dt);
+  return _stepBoss31?_stepBoss31(e,dt):{x:0,y:0,sp:0};
+};
+const _goal31=megaShieldGoal;
+megaShieldGoal=function(e){
+  const g=_goal31(e);if(g)return g;
+  if(!e||!e.d||!e.d.v31||!world||world.boss!==e)return null;
+  if(e.shield)return {line:'She is under the stone.',col:e.d.phaseCol||'#fff'};
+  if(e.phase>0&&e.d.phaseLines&&e.d.phaseLines[e.phase-1])return {line:e.d.phaseLines[e.phase-1],col:e.d.phaseCol||'#fff'};
+  return null;
+};
+
+/* realm dressing */
+function placeV31Beacon(wd,id,name,zone,ang,dd,ground){
+  const N=wd.w,cx=N/2,cy=N/2,rad=dd*(N/2);
+  const tx=Math.round(cx+Math.cos(ang)*rad),ty=Math.round(cy+Math.sin(ang)*rad);
+  const p=findOpen(wd,tx,ty,zone);
+  for(let y=p.ty-2;y<=p.ty+2;y++)for(let x=p.tx-2;x<=p.tx+2;x++){
+    if(x>2&&y>2&&x<N-2&&y<N-2&&wd.zone[y*N+x]===zone)wd.tiles[y*N+x]=ground;
+  }
+  wd.beacons.push({id,name,place:'realm',x:(p.tx+0.5)*TS,y:(p.ty+0.5)*TS});
+  if(BEACON_ALL.indexOf(id)<0)BEACON_ALL.push(id);
+}
+const _gen31=genRealm;
+genRealm=function(seed){
+  const wd=_gen31(seed);
+  placeV31Beacon(wd,'coast','Drowned Coast',6,0.2,0.90,T_TIDESAND);
+  placeV31Beacon(wd,'high','Shard Highlands',7,2.4,0.07,T_PLATEAU);
+  const N=wd.w;
+  for(let y=2;y<N-2;y+=3)for(let x=2;x<N-2;x+=3){
+    const i=y*N+x,z=wd.zone[i],t=wd.tiles[i];
+    if(z===7&&t===T_PLATEAU&&hash2(x,y+2)<0.04)wd.tiles[i]=T_SHARDFIELD;
+    if(z===7&&t===T_PLATEAU&&hash2(x+9,y)<0.012)wd.tiles[i]=T_GLASS;
+  }
+  if(wd.mini)paintMinimap(wd);
+  return wd;
+};
+const _place31=placeLairs;
+placeLairs=function(wd,R,N,cx,cy){
+  _place31(wd,R,N,cx,cy);
+  const spec={drownedkraken:[6,'drownedcoast',0.90],thornwoodtreant:[1,'greenmarch',0.64],ashenphoenix:[2,'ashen',0.40],crystalsentinel:[7,'shardhighlands',0.07]};
+  for(const id in spec){
+    const z=spec[id][0];
+    if(!LAIR_LAYOUTS[id]){
+      const rows=[],solid=[];
+      for(let y=0;y<15;y++){
+        let r='',s='';
+        for(let x=0;x<15;x++){
+          const edge=x<2||y<2||x>12||y>12,gate=(y>5&&y<9)&&(x<2||x>12),wall=edge&&!gate;
+          r+=wall?'W':'.';s+=wall?'#':'.';
+        }
+        rows.push(r);solid.push(s);
+      }
+      LAIR_LAYOUTS[id]={event:id,biome:spec[id][1],zone:z,rows,solid,legend:{'.':'ground','W':'WALL'}};
+    }
+    if(!LAIR_TILES[id])LAIR_TILES[id]={biome:spec[id][1],ground:z===6?'beach':z===7?'crystal':z===1?'grass':'ash',pal:(WORLD_TILES[spec[id][1]]||WORLD_TILES.greenmarch).pal,floors:{},decals:{},props:{},rims:{}};
+    const ground=z===6?T_TIDESAND:z===7?T_PLATEAU:z===1?T_GRASS:T_DARK;
+    for(let n=0;n<160;n++){
+      const ang=R()*TAU,rad=spec[id][2]*(N/2)+(R()-0.5)*N*0.02;
+      const tx=Math.round(cx+Math.cos(ang)*rad),ty=Math.round(cy+Math.sin(ang)*rad);
+      if(stampLair(wd,LAIR_LAYOUTS[id],tx,ty,N,ground))break;
+    }
+    if(id==='crystalsentinel'&&!(wd.lairs||[]).some(l=>l.event===id)){
+      const arenaR=Math.round(N*0.02)+3;
+      for(let k=0;k<48&&!(wd.lairs||[]).some(l=>l.event===id);k++){
+        const ang=k/48*TAU+0.35,rad=0.062*(N/2);
+        const tx=Math.round(cx+Math.cos(ang)*rad),ty=Math.round(cy+Math.sin(ang)*rad);
+        if(ty<8||tx<8||ty>=N-8||tx>=N-8||wd.zone[ty*N+tx]!==7)continue;
+        for(let y=-8;y<=8;y++)for(let x=-8;x<=8;x++){
+          const X=tx+x,Y=ty+y;
+          if(Math.hypot(X-cx,Y-cy)<arenaR)continue;
+          const i=Y*N+X,zz=wd.zone[i];
+          if(zz===3||zz===7){wd.zone[i]=7;wd.tiles[i]=T_PLATEAU;}
+        }
+        stampLair(wd,LAIR_LAYOUTS[id],tx,ty,N,T_PLATEAU);
+      }
+    }
+  }
+};
+
+/* keys in the Haven, loot log, music, tick */
+const _tap31=tapRef;
+tapRef=function(ref){
+  const it=readItem(ref);
+  if(it&&it.kind==='dungeonkey'&&ref&&ref.area==='inv'&&world&&world.isHub){
+    const d=DUNGEONS[it.dungeon]||DUNGEONS.tideclaw;
+    openDungeonPortal(world,P.x,P.y+16,d.id);
+    const p=world.portals[world.portals.length-1];
+    if(p){p.t=600;p.delay=0;}
+    writeItem(ref,null);saveGame();
+    return;
+  }
+  return _tap31(ref);
+};
+const _pc31=portalChoices;
+portalChoices=function(){
+  const list=_pc31();
+  if(world&&world.isHub&&P){
+    for(const p of world.portals||[]){
+      if(p.delay>0)continue;
+      const d=Math.hypot(P.x-p.x,P.y-p.y);
+      if(d>PORTAL_REACH)continue;
+      const den=DUNGEONS[p.dungeon];
+      list.push({x:p.x,y:p.y,name:p.name,col:den?den.col:'#7ee0c8',fn:function(){enterDungeon(p.dungeon);},d:d});
+    }
+    list.sort((a,b)=>a.d-b.d||(a.name<b.name?-1:1));
+  }
+  return list;
+};
+
+const UT_LOG=[
+  {id:'tidepearl',name:'Tidepearl',slot:'Ring',group:'dungeons',source:'Tideclaw Burrow',lore:'A pearl that refuses the slow of the tide.'},
+  {id:'vinebow',name:'Vine Bow',slot:'Bow',group:'dungeons',source:'Hexmire Hollow',lore:'The hollow strung a bow from living vine.'},
+  {id:'magmastaff',name:'Magma Staff',slot:'Staff',group:'dungeons',source:'Cinder Hive',lore:'The hive poured a star into a staff.'},
+  {id:'voidblade',name:'Void Blade',slot:'Sword',group:'dungeons',source:'Void Sanctum',lore:'A cut that does not quite end.'},
+  {id:'serpentwand',name:'Serpent Wand',slot:'Wand',group:'dungeons',source:"Serpent's Coil",lore:'Two snakes share one wand.'},
+  {id:'rimecaller',name:'Rimecaller Staff',slot:'Staff',group:'dungeons',source:'Rimebound Crypt',lore:'The lich left the cold in the metal.'},
+  {id:'colossusplate',name:'Colossus Plate',slot:'Heavy armor',group:'dungeons',source:'Brass Foundry',lore:'Plate poured, not forged.'},
+  {id:'thornblade',name:'Marrowthorn Blade',slot:'Sword',group:'dungeons',source:'Ossuary of Thorns',lore:'Only the glinting mother bled on it.'},
+  {id:'thornbackhide',name:'Thornback Hide',slot:'Leather armor',group:'dungeons',source:'Mossbark Warren',lore:'Bark that remembers every blade.'},
+  {id:'abbotcenser',name:"Abbot's Censer",slot:'Priest tome',group:'dungeons',source:'Sunken Reliquary',lore:'It heals more, and it asks more.'},
+  {id:'starchartstaff',name:'Starchart Staff',slot:'Staff',group:'dungeons',source:'Starfall Observatory',lore:'Every shot learns the sky and splits.'},
+  {id:'wyrmwing',name:'Wyrmwing Bow',slot:'Bow',group:'events',source:'Frost Wyrm',lore:'A wing that still remembers the cold.'},
+  {id:'leviathantooth',name:"Leviathan's Tooth",slot:'Dagger',group:'events',source:'Sand Leviathan',lore:'A tooth pulled from the waste.'},
+  {id:'cogwall',name:'Cogwall',slot:'Knight shield',group:'events',source:'Brass Juggernaut',lore:'A shield that used to be a gear.'},
+  {id:'heraldcrest',name:"Herald's Crest",slot:'Warrior helm',group:'events',source:'Bone Herald',lore:'The herald wore it until the bone went quiet.'},
+  {id:'krakenink',name:'Kraken Ink Ring',slot:'Ring',group:'events',source:'Drowned Kraken',lore:'Ink that never quite dries.'},
+  {id:'phoenixfeather',name:'Phoenix Feather',slot:'Ring',group:'events',source:'Ashen Phoenix',lore:'One death, refused, each time you enter.'},
+  {id:'heartwoodshield',name:'Heartwood Aegis',slot:'Knight shield',group:'events',source:'Thornwood Treant',lore:'A living shield, still growing thorns.'},
+  {id:'prismwardenbow',name:'Prism Warden Bow',slot:'Bow',group:'events',source:'Crystal Sentinel',lore:'Crystal limbs and a string of light.'},
+  {id:'shardboundedge',name:'Shardbound Edge',slot:'Sword',group:'shardbound',source:'Shatterheart Core',lore:'The heart sharpened one of its own ribs.'},
+  {id:'shardboundaegis',name:'Shardbound Aegis',slot:'Knight shield',group:'shardbound',source:'Shatterheart Core',lore:'A shield around the same pink core.'},
+  {id:'shardboundplate',name:'Shardbound Plate',slot:'Heavy armor',group:'shardbound',source:'Shatterheart Core',lore:'Plate grown, not hammered.'},
+  {id:'shardboundring',name:'Shatterheart Ring',slot:'Ring',group:'shardbound',source:'Shatterheart Core',lore:'The fourth piece. The set remembers you.'}
+];
+const UT_NAME_TO_ID={};
+UT_LOG.forEach(u=>{UT_NAME_TO_ID[u.name]=u.id;});
+function utIdOf(it){
+  if(!it)return null;
+  if(it.utId&&UT_NAME_TO_ID[it.name]||(it.utId&&UT_LOG.some(u=>u.id===it.utId)))return it.utId;
+  if(it.sprId&&UT_LOG.some(u=>u.id===it.sprId))return it.sprId;
+  return UT_NAME_TO_ID[it.name]||null;
+}
+function ensureUtLog(){if(P&&(!P.utLog||typeof P.utLog!=='object'))P.utLog={};return P&&P.utLog;}
+function noteUtItem(it){
+  const id=utIdOf(it);if(!id||!P)return;
+  const log=ensureUtLog();
+  const rec=log[id]||(log[id]={n:0,first:'',seen:[]});
+  if(!rec.seen)rec.seen=[];
+  if(it.id!=null&&rec.seen.indexOf(it.id)>=0)return;
+  if(it.id!=null)rec.seen.push(it.id);
+  rec.n=(rec.n||0)+1;
+  if(!rec.first)rec.first=new Date().toISOString().slice(0,10);
+}
+function scanUtItems(){
+  if(!P)return;
+  const bag=[P.eq&&P.eq.weapon,P.eq&&P.eq.ability,P.eq&&P.eq.armor,P.eq&&P.eq.ring].concat(P.inv||[]);
+  try{for(const c of loadVault().chests)for(const it of c)bag.push(it);}catch(e){}
+  for(const it of bag)noteUtItem(it);
+}
+let lootOpen=false,lootShut=false,lootFilter='dungeons',lootPage=0,lootSel=0;
+function lootEntries(){
+  return UT_LOG.filter(u=>lootFilter==='all'||u.group===lootFilter);
+}
+function flatSprite(sp){
+  if(!sp||!sp.c)return null;
+  if(sp._flat31)return sp._flat31;
+  const c=document.createElement('canvas');c.width=sp.c.width;c.height=sp.c.height;
+  const g=c.getContext('2d');g.drawImage(sp.c,0,0);
+  const im=g.getImageData(0,0,c.width,c.height),d=im.data;
+  for(let i=0;i<d.length;i+=4){if(d[i+3]<16)continue;d[i]=0x3a;d[i+1]=0x34;d[i+2]=0x46;}
+  g.putImageData(im,0,0);
+  sp._flat31={c,w:sp.w,h:sp.h};
+  return sp._flat31;
+}
+function utSprite(id){
+  const rec=UT_LOG.filter(u=>u.id===id)[0];
+  if(!rec)return null;
+  if(GEARSPR[id])return GEARSPR[id];
+  const sample={
+    tidepearl:()=>mkTidepearl(),vinebow:()=>mkVineBow(),magmastaff:()=>mkMagmaStaff(),voidblade:()=>mkVoidBlade(),serpentwand:()=>mkSerpentWand(),
+    rimecaller:()=>mkRimeglass(),colossusplate:()=>mkColossusPlate(),thornblade:()=>mkMothersThorn(),
+    wyrmwing:()=>mkWyrmwing(),leviathantooth:()=>mkLeviathanTooth(),cogwall:()=>mkCogwall(),heraldcrest:()=>mkHeraldCrest(),
+    thornbackhide:mkThornbackHide,abbotcenser:mkAbbotCenser,starchartstaff:mkStarchart,krakenink:mkKrakenInk,phoenixfeather:mkPhoenixFeather,
+    heartwoodshield:mkHeartwood,prismwardenbow:mkPrismBow,shardboundedge:mkShardEdge,shardboundaegis:mkShardAegis,shardboundplate:mkShardPlate,shardboundring:mkShardRing
+  }[id];
+  const it=sample?sample():null;
+  return it?itemSpr(it):null;
+}
+const _hubGen31=genHub;
+genHub=function(){const wd=_hubGen31();wd.book={x:34*TS+4,y:48*TS};return wd;};
+function nearBook(){return !!(world&&world.isHub&&world.book&&P&&Math.hypot(P.x-world.book.x,P.y-world.book.y)<22);}
+function drawLootLog(){
+  if(!lootOpen)return;
+  scanUtItems();
+  const play=layoutC.play,u=hudArtPx();
+  const w=Math.min(play.w-16,690),h=Math.min(play.h-12,362);
+  const x=Math.round(play.x+(play.w-w)/2),y=Math.round(Math.max(4,(play.h-h)/2-8));
+  uiNine('bookCover',x,y,w,h,u);
+  addRect(x,y,w,h,function(){},'panel',{tag:'lootlog'});
+  const pageY=y+12*u,pageH=h-24*u,gutter=14,pageW=Math.floor((w-24*u-gutter)/2);
+  const lx=x+10*u,rx=lx+pageW+gutter;
+  uiNine('bookPageL',lx,pageY,pageW,pageH,u);
+  uiNine('bookPageR',rx,pageY,pageW,pageH,u);
+  if(LOOTLOG_UI){
+    const g=uiArtCanvas('ll:gutter',LOOTLOG_UI.pieces.bookGutter.rows,INV_UI.pal);
+    for(let gy=pageY;gy<pageY+pageH;gy+=g.height*u)ctx.drawImage(g,lx+pageW,gy,g.width*u,Math.min(g.height*u,pageY+pageH-gy));
+  }
+  const ink='#3a2414',src='#8a6a40';
+  const entries=lootEntries();
+  const foundN=UT_LOG.filter(u=>P&&P.utLog&&P.utLog[u.id]&&P.utLog[u.id].n).length;
+  const title=lootFilter==='events'?'Event Trophies':lootFilter==='shardbound'?'Shardbound':lootFilter==='all'?'Every Untiered':'Dungeon Uniques';
+  txt(title,lx+12,pageY+16,13,ink,'left',false);
+  txt(foundN+' / '+UT_LOG.length+' found',lx+pageW-12,pageY+16,11,src,'right',false);
+  const rowH=36,cols=2,rows=Math.max(2,Math.floor((pageH-78)/rowH));
+  const per=rows*cols;
+  const pages=Math.max(1,Math.ceil(entries.length/per));
+  lootPage=clamp(lootPage,0,pages-1);
+  lootSel=clamp(lootSel,0,Math.max(0,entries.length-1));
+  const slice=entries.slice(lootPage*per,lootPage*per+per);
+  slice.forEach(function(entry,i){
+    const col=i%cols,row=(i/cols)|0;
+    const sx=lx+10+col*(pageW/2),sy=pageY+32+row*rowH;
+    const got=P&&P.utLog&&P.utLog[entry.id]&&P.utLog[entry.id].n;
+    uiNine(got?'lootSlotFound':'lootSlotMissing',sx,sy,28,28,u);
+    const sp=utSprite(entry.id);
+    if(sp)drawItemIcon(got?sp:flatSprite(sp),sx+2,sy+2,24);
+    if(got&&typeof LOOTLOG_UI!=='undefined')uiArt('ll:found',LOOTLOG_UI.icons.found,INV_UI.pal,sx+16,sy-2,1);
+    txt(got?entry.name:'???',sx+32,sy+8,11,ink,'left',false);
+    txt(entry.source,sx+32,sy+20,9,src,'left',false);
+    addRect(sx,sy,pageW/2-16,rowH-4,function(){lootSel=lootPage*per+i;},'button',{tag:'loot-row',tab:entry.id});
+  });
+  const fy=pageY+pageH-22;
+  if(typeof LOOTLOG_UI!=='undefined'){
+    uiArt('ll:pageL',LOOTLOG_UI.icons.pageL,INV_UI.pal,lx+8,fy-6,u);
+    uiArt('ll:pageR',LOOTLOG_UI.icons.pageR,INV_UI.pal,lx+pageW-28,fy-6,u);
+  }
+  txt((lootPage+1)+' / '+pages,lx+pageW/2,fy,11,ink,'center',false);
+  addRect(lx+4,fy-10,28,20,function(){lootPage=Math.max(0,lootPage-1);},'button',{tag:'loot-prev'});
+  addRect(lx+pageW-32,fy-10,28,20,function(){lootPage=Math.min(pages-1,lootPage+1);},'button',{tag:'loot-next'});
+  const sel=entries[lootSel]||entries[0];
+  if(sel){
+    const got=P&&P.utLog&&P.utLog[sel.id]&&P.utLog[sel.id].n;
+    const rec=got?P.utLog[sel.id]:null;
+    txt(got?sel.name:'???',rx+pageW/2,pageY+18,15,ink,'center',false);
+    txt(sel.slot+'   ·   Untiered',rx+pageW/2,pageY+34,11,src,'center',false);
+    const sp=utSprite(sel.id);
+    uiNine(got?'lootSlotFound':'lootSlotMissing',rx+pageW/2-48,pageY+48,96,96,u);
+    if(sp)drawItemIcon(got?sp:flatSprite(sp),rx+pageW/2-40,pageY+56,80);
+    let ty=pageY+156;
+    txt('Drops from',rx+16,ty,11,src,'left',false);txt(sel.source,rx+110,ty,11,ink,'left',false);ty+=16;
+    txt('First found',rx+16,ty,11,src,'left',false);txt(rec&&rec.first?rec.first:'—',rx+110,ty,11,ink,'left',false);ty+=16;
+    txt('Times found',rx+16,ty,11,src,'left',false);txt(rec?String(rec.n):'0',rx+110,ty,11,ink,'left',false);ty+=22;
+    const lore=got?sel.lore:'Still out there.';
+    txt('"'+lore+'"',rx+pageW/2,ty,11,ink,'center',false);
+    if(sel.group==='shardbound')txt('Set of 4: +4 ATT, +3 DEF, +16 HP',rx+pageW/2,ty+18,10,src,'center',false);
+    const idx=UT_LOG.indexOf(sel);
+    if(typeof LOOTLOG_UI!=='undefined'){
+      uiArt('ll:pageL',LOOTLOG_UI.icons.pageL,INV_UI.pal,rx+8,fy-6,u);
+      uiArt('ll:pageR',LOOTLOG_UI.icons.pageR,INV_UI.pal,rx+pageW-28,fy-6,u);
+    }
+    txt('Entry '+(idx+1)+' of '+UT_LOG.length,rx+pageW/2,fy,11,ink,'center',false);
+    addRect(rx+4,fy-10,28,20,function(){lootSel=Math.max(0,lootSel-1);},'button',{tag:'loot-entry-prev'});
+    addRect(rx+pageW-32,fy-10,28,20,function(){lootSel=Math.min(entries.length-1,lootSel+1);},'button',{tag:'loot-entry-next'});
+  }
+  const ribs=[['dungeons','Dungeons'],['events','Events'],['shardbound','Shardbound'],['all','All']];
+  ribs.forEach(function(r,i){
+    const ry=y+28+i*30,on=lootFilter===r[0];
+    uiNine(on?'ribbonOn':'ribbonOff',x+w-8,ry,104,22,u);
+    txt(r[1],x+w+44,ry+11,11,on?'#fff6f0':'#d8c8a8','center',false);
+    addRect(x+w-8,ry,104,22,function(){lootFilter=r[0];lootPage=0;lootSel=0;},'button',{tag:'loot-filter',tab:r[0]});
+  });
+  uiNine('button',x+w-28,y+6,22,22,u);
+  txt('x',x+w-17,y+17,12,'#fff','center',false);
+  addRect(x+w-28,y+6,22,22,function(){lootOpen=false;lootShut=true;},'button',{tag:'loot-close'});
+}
+const _draw31=drawHUD;
+drawHUD=function(){
+  _draw31();
+  if(state==='play'&&world&&P){
+    ctx.save();ctx.setTransform(S,0,0,S,-camX*S,-camY*S);
+    if(world.isHub&&world.book&&SPR.lootBook){
+      drawSpr(SPR.lootBook,world.book.x-13,world.book.y-22,26,26);
+    }
+    ctx.restore();
+    if(shardCount()>0&&layoutC.panel.w>80){
+      const Pnl=layoutC.panel;
+      fitTxt(shardLine(),Pnl.x+8,Pnl.y+Pnl.h-12,10,shardCount()>=4?'#7af0ff':'#b7b0c8',Pnl.w-16);
+    }
+  }
+  if(lootOpen)drawLootLog();
+};
+const _tick30=window.v30Tick;
+window.v30Tick=function(dt){
+  if(_tick30)_tick30(dt);
+  if(!P||!world)return;
+  const arm=P.eq&&P.eq.armor;
+  if(arm&&arm.regen)P.hp=Math.min(eff('hp'),P.hp+arm.regen*dt);
+  if(world.isDungeon&&world.theme==='warren'&&world.vines&&world.boss){
+    const dur={cut:0.35,sprout:4,half:2,full:2},next={cut:'sprout',sprout:'half',half:'full',full:'cut'};
+    let grew=false;
+    for(const v of world.vines){
+      if(world.boss.phase>0&&v.st!=='full'){v.st='full';v.t=0;grew=true;continue;}
+      v.t=(v.t||0)+dt;
+      const wait=dur[v.st]||2;
+      if(v.t>=wait){v.t=0;v.st=next[v.st]||'cut';grew=true;}
+    }
+    if(grew)syncVines(world);
+  }
+  if(world.enemies){
+    for(const e of world.enemies){
+      if(!e.egg)continue;
+      e.eggT-=dt;e.sprName='ashenphoenix_egg';
+      if(e.eggT<=0){
+        e.egg=false;e.revived=true;e.shield=false;
+        e.hp=Math.max(1,Math.round(e.maxhp*0.45));
+        e.sprName='ashenphoenix';e.flash=0.3;
+        toast('The Ashen Phoenix is reborn from the ash!','#ff8a28');
+        addFX(e.x,e.y,6,36,0.45,'#ffd34a');
+      }
+    }
+  }
+  if(world.isDungeon&&world.theme==='reliquary'&&world.floodLevel>0){
+    const tx=Math.floor(P.x/TS),ty=Math.floor(P.y/TS);
+    if(tileAt(world,P.x,P.y)===T_BPOOL)P.slow=Math.max(P.slow,0.55);
+  }
+  if(world.stars&&world.boss&&world.boss.type==='astromancer'){
+    const st=world.stars,dx=P.x-st.cx,dy=P.y-st.cy,dist=Math.hypot(dx,dy);
+    let ang=Math.atan2(dy,dx);if(ang<0)ang+=TAU;
+    for(const ring of starRings(world.boss.phase|0)){
+      if(Math.abs(dist-ring.r)>12)continue;
+      const safe=(st.base+ring.off+time*ring.spin*ring.dir+TAU*8)%TAU;
+      const rel=(ang-safe+TAU*8)%TAU;
+      if(rel>ring.gap){P.starHurt=(P.starHurt||0)+dt;if(P.starHurt>0.55){P.starHurt=0;hurtPlayer(22,'a star ring');}}
+    }
+  }
+  if(world.boss&&world.boss.type==='astromancer'&&world.boss.phase>=3){
+    world.meteorAcc=(world.meteorAcc||0)+dt;
+    if(world.meteorAcc>0.85){
+      world.meteorAcc=0;
+      world.meteors=world.meteors||[];
+      world.meteors.push({x:P.x+rand(-30,30),y:P.y+rand(-30,30),r:16,t:0.9});
+    }
+    for(let i=(world.meteors||[]).length-1;i>=0;i--){
+      const m=world.meteors[i];m.t-=dt;
+      if(m.t<0.25&&!m.hit&&Math.hypot(P.x-m.x,P.y-m.y)<m.r){m.hit=true;hurtPlayer(28,'a meteor');}
+      if(m.t<=0){world.craters=world.craters||[];world.craters.push({x:m.x,y:m.y,t:6});world.meteors.splice(i,1);}
+    }
+  }
+  if(world.shrinking&&world.theme==='core'){
+    world.shrinkAcc=(world.shrinkAcc||0)+dt;
+    if(world.shrinkAcc>1.05){
+      world.shrinkAcc=0;
+      world.shrinkR=Math.max(world.shrinkMin||9,(world.shrinkR||24)-1);
+      let changed=false;
+      for(let y=2;y<world.h-2;y++)for(let x=2;x<world.w-2;x++){
+        if(Math.hypot(x-world.cxT,y-world.cyT)>world.shrinkR&&world.tiles[y*world.w+x]!==T_SWALL){world.tiles[y*world.w+x]=T_SWALL;changed=true;}
+      }
+      if(changed)refreshDungeon(world);
+    }
+    if(Math.hypot(P.x/TS-world.cxT,P.y/TS-world.cyT)>world.shrinkR-0.4)P.slow=Math.max(P.slow,0.4);
+  }
+  if(world.craters){
+    for(let i=world.craters.length-1;i>=0;i--){world.craters[i].t-=dt;if(world.craters[i].t<=0)world.craters.splice(i,1);}
+  }
+  if(nearBook()&&!lootOpen&&!lootShut){lootOpen=true;scanUtItems();}
+  if(!nearBook())lootShut=false;
+  P.utScan=(P.utScan||0)+dt;
+  if(P.utScan>1.2){P.utScan=0;scanUtItems();}
+};
+const V31_MELODY={
+  coast:[523,587,659,587,523,494,440,494],
+  highlands:[880,784,988,880,740,659,740,880],
+  warren:[196,220,185,165,196,147,175,220],
+  warrenBoss:[220,196,247,185,165,220,147,196],
+  reliquary:[392,440,349,392,330,294,330,349],
+  reliquaryBoss:[349,330,392,294,262,294,247,220],
+  observatory:[659,698,784,880,784,698,659,587],
+  observatoryBoss:[784,880,698,784,659,698,587,523],
+  core:[110,130,98,146,87,110,73,98],
+  coreBoss:[98,110,82,130,73,98,65,87],
+  evtKraken:[349,330,392,294,262,330,247,220],
+  evtTreant:[220,196,247,175,196,165,147,175],
+  evtPhoenix:[440,494,523,440,392,440,349,330],
+  evtSentinel:[698,784,880,784,659,698,587,659]
+};
+const V31_STEP={coast:0.56,highlands:0.32,warren:0.48,warrenBoss:0.3,reliquary:0.5,reliquaryBoss:0.32,observatory:0.42,observatoryBoss:0.24,core:0.36,coreBoss:0.2,evtKraken:0.34,evtTreant:0.4,evtPhoenix:0.26,evtSentinel:0.22};
+const V31_DRONE={coast:196,highlands:247,warren:82,warrenBoss:55,reliquary:175,reliquaryBoss:98,observatory:220,observatoryBoss:130,core:65,coreBoss:49,evtKraken:110,evtTreant:82,evtPhoenix:98,evtSentinel:156};
+const _mood31=window.v30Mood,_stepM31=window.v30Step,_drone31=window.v30Drone,_sch31=window.v30Schedule;
+window.v30Mood=function(){
+  if(!world||!P)return null;
+  if(!world.isDungeon&&world===realm){
+    let ev=null,ed=220;
+    for(const e of world.enemies){if(!e.d||!e.d.event)continue;const d=Math.hypot(e.x-P.x,e.y-P.y);if(d<ed){ed=d;ev=e;}}
+    if(ev&&ev.d.music&&V31_MELODY[ev.d.music])return ev.d.music;
+    const z=zoneAt(world,P.x,P.y);
+    if(z===6)return 'coast';
+    if(z===7)return 'highlands';
+  }
+  return _mood31?_mood31():null;
+};
+window.v30Step=function(m){return V31_STEP[m]||(_stepM31?_stepM31(m):0);};
+window.v30Drone=function(m){return V31_DRONE[m]||(_drone31?_drone31(m):0);};
+let v31MusicStep=0;
+window.v30Schedule=function(m,t){
+  const seq=V31_MELODY[m];
+  if(!seq)return _sch31?_sch31(m,t):false;
+  const tone=AUD.tone||function(){};
+  const i=v31MusicStep++%seq.length,f=seq[i],boss=/Boss|evt/.test(m);
+  tone(f,t,boss?0.26:0.4,(m==='core'||m==='coreBoss')?'sawtooth':'triangle',boss?0.016:0.01,f*0.8);
+  if(i%2===0)tone(f*1.5,t+0.04,0.14,'sine',0.006);
+  return true;
+};
+
+if(window.__shardwild){
+  window.__shardwild.enterRealm=enterRealm;
+  window.__shardwild.enterDungeon=enterDungeon;
+  window.__shardwild.enterHub=enterHub;
+  const _make=window.__shardwild.makeItem;
+  window.__shardwild.makeItem=function(s){
+    if(s&&s.k==='ut'){
+      const map={thornbackhide:mkThornbackHide,abbotcenser:mkAbbotCenser,starchartstaff:mkStarchart,krakenink:mkKrakenInk,phoenixfeather:mkPhoenixFeather,heartwoodshield:mkHeartwood,prismwardenbow:mkPrismBow,shardboundedge:mkShardEdge,shardboundaegis:mkShardAegis,shardboundplate:mkShardPlate,shardboundring:mkShardRing};
+      if(map[s.id])return map[s.id]();
+    }
+    return _make(s);
+  };
+  window.__shardwild.setClear=function(n){
+    n=clamp(n|0,0,16);
+    if(P){P.realmClear=n;P.clearVer=31;}
+    if(realm){
+      realm.clearKills=n;clearBarCache={k:-1,c:null};
+      if(n>=16&&!realm.boss)spawnBoss(realm);
+      if(n<16&&realm.boss&&realm.boss.type==='king'){realm.enemies=realm.enemies.filter(e=>e!==realm.boss);realm.boss=null;}
+    }
+    return {kills:n,pct:clearPct(n),boss:!!(realm&&realm.boss)};
+  };
+  window.__shardwild.setV31Phase=function(n){
+    const e=world&&world.boss;if(!e||!e.d||!e.d.v31)return null;
+    n=clamp(n|0,0,e.d.phases.length-1);
+    clearToasts();
+    e.shield=false;e.under=false;e.iceGoal=false;
+    dropEchoes();
+    if(world.meteors)world.meteors.length=0;
+    if(world.stars){world.stars.spin=0.35;world.stars.gap=1.35;}
+    const above=e.d.phases[n].above;
+    const prev=n===0?1:e.d.phases[n-1].above;
+    e.hp=e.maxhp*((above+prev)/2);
+    e.phase=-1;e.v31Ph=-1;e.v30Ph=-1;
+    e.phase=n;onV31Phase(e,-1);
+    e.v31Ph=n;
+    const spr=V31_SPR[e.type];
+    if(spr)e.sprName=spr[Math.min(spr.length-1,n)];
+    if(e.type==='thornbackqueen'&&n===1){e.under=true;e.shield=true;e.burrowAnim='thornbackQueen_emerge';e.burrowFrame=1;e.burrowAcc=0;}
+    if(e.type==='astromancer'&&n>=3){world.meteors=[{x:e.x+20,y:e.y+16,r:18,t:0.2}];}
+    return {n,name:e.name,hp:e.hp,shield:!!e.shield,flood:world.floodLevel||0,spr:e.sprName};
+  };
+  window.__shardwild.openLoot=function(on){lootOpen=on!==false;if(lootOpen)scanUtItems();return lootOpen;};
+  window.__shardwild.lootState=function(){
+    scanUtItems();
+    return {open:lootOpen,filter:lootFilter,found:P&&P.utLog?Object.keys(P.utLog).filter(k=>P.utLog[k]&&P.utLog[k].n):[],log:P?P.utLog:null,near:nearBook()};
+  };
+  window.__shardwild.shard=function(){return {n:shardCount(),line:shardLine()};};
+  window.__shardwild.v31Balance=function(){
+    const row=function(id){const d=EN[id];return d?{name:d.name,hp:d.hp,def:d.def,spd:d.spd,xp:d.xp,scale:d.scale||1}:{id:id};};
+    return {
+      coast:COAST.map(row),high:HIGH.map(row),
+      bosses:['thornbackqueen','tideboundabbot','astromancer','heartoftheshard'].map(row),
+      events:['drownedkraken','thornwoodtreant','ashenphoenix','crystalsentinel'].map(row),
+      clear:16
+    };
+  };
+}
+
+/* version banner uses the const; keep the readable stamp on the API */
+const _spriteFrame31=spriteFrame;
+spriteFrame=function(e){
+  if(e&&e.egg&&SPR.ashenphoenix_egg&&SPR.ashenphoenix_egg.frames){
+    const fr=SPR.ashenphoenix_egg.frames;
+    const i=Math.max(0,Math.min(fr.length-1,Math.floor((2.4-(e.eggT==null?2.4:e.eggT))/0.6)));
+    return fr[i]||fr[0];
+  }
+  if(e&&e.burrowAnim&&SPR[e.burrowAnim]&&SPR[e.burrowAnim].frames){
+    const fr=SPR[e.burrowAnim].frames;
+    return fr[Math.max(0,Math.min(fr.length-1,e.burrowFrame|0))]||fr[0];
+  }
+  return _spriteFrame31(e);
+};
+window.__shardwild.version='v31';
+window.__shardwild.say=function(t,col){toast(t,col||'#fff');return {n:toasts.length,text:toasts.map(function(x){return x.t;})};};
 
 })();
