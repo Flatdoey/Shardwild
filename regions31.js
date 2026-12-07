@@ -132,10 +132,10 @@ const REGION_TILES_31={
   "pal":{"g":"#5a5470","h":"#686282","i":"#4c4662","j":"#3e3854","u":"#5a5470","U":"#2a2638","c":"#ff6ac0","C":"#ffb0e0","v":"#6ae6ff","V":"#c8f6ff","W":"#ffffff","p":"#b45ae0","P":"#7a2eb0","l":"#a77ad6","L":"#8a84a6","a":"#6a6488","b":"#7c76a0","d":"#423c5a","F":"#4a4462","f":"#3a3450","m":"#2a2440","k":"#120e1c","D":"#1c1828","e":"#9a94b8","r":"#b6b4c4","R":"#94929f","x":"#ff3a9a","1":"#3a3450","2":"#4a4462"},
   "ground":{
    "plateau":[
-    ["gggggggg","gggggggg","ggggghgg","gggggggg","gggggggg","ggiggggg","ggggggjg","gggggggg"],
-    ["gggggggg","ghhggggg","gggggggg","gggggggg","gggggijg","gggggggg","gggcgggg","gggggggg"],
-    ["gggggggg","gggggghg","gggggggg","ggijgggg","gggggggg","gggggggg","ggggghgg","gggggggg"],
-    ["gggggvgg","gggggggg","ggjggggg","ggggggig","gggggggg","gggggggg","ghgggggg","gggggggg"]
+    ["ghiggLhg","hggvggig","igghhgLi","ggLggcgg","hgggghgp","igggpggg","gghggigg","Lhgigghh"],
+    ["igghhgLg","ggcgghgg","hggiggvg","gghggLgg","vgggghgi","gghggcgg","hLggggig","ggighhgg"],
+    ["hggLggig","gghgghgg","iggcgghg","ggvggigg","hgghggLg","ggigghhg","cgghggig","gghLgghg"],
+    ["gghiggLg","Lgggghgg","ggvggigg","hggcgghg","gghggLgg","igghhggi","ggpgghgg","hggiggvL"]
    ],
    "shardfield":[
     ["gggggggg","gggCgggg","ggCcpggg","ggcpPjgg","gggPjggg","gggggghg","giggggvg","gggggggg"],
