@@ -1516,7 +1516,7 @@ async function main() {
     }, 16);
     assert(await page.evaluate(() => window.__shardwild.chestOpen), 'chest did not open');
     const cat = await page.evaluate(() => window.__shardwild.catalog);
-    assert(cat.weapons === 66 && cat.abilities === 128 && cat.armors === 28 && cat.rings === 64 && cat.elixirs === 8 && cat.pots === 2 && cat.mastery === 1 && cat.key && cat.dungeonKeys === 9 && cat.test === 4 && cat.n === 307, 'catalog ' + JSON.stringify(cat));
+    assert(cat.weapons === 69 && cat.abilities === 131 && cat.armors === 30 && cat.rings === 67 && cat.elixirs === 8 && cat.pots === 2 && cat.mastery === 1 && cat.key && cat.dungeonKeys === 13 && cat.test === 4 && cat.n === 322, 'catalog ' + JSON.stringify(cat));
     assert(cat.testNames && cat.testNames.join(',') === 'Godslayer Staff,Godslayer Bow,Godslayer Blade,Godslayer Katana', 'test weapons ' + JSON.stringify(cat.testNames));
 
     let staff = null;
@@ -1837,21 +1837,26 @@ async function main() {
     assert(realm.w === realm.h, 'realm should stay square');
     assert(realm.w * realm.h >= 400 * 400 * 3.5, 'playable area is not about four times the 400-tile realm ' + (realm.w * realm.h));
     assert(realm.chunked === true && !realm.canvas && realm.mini, 'realm should draw chunks and keep a prerendered minimap');
-    assert(realm.zone === 0, 'shore entry landed inland, zone ' + realm.zone);
+    assert(realm.zone === 6, 'coast entry landed inland, zone ' + realm.zone);
     assert(!realm.boss, 'Hollow Guard should wait for a full clear ' + JSON.stringify(realm.boss));
+    const held12 = await page.evaluate(() => {
+      const before = window.__shardwild.setClear(12);
+      return {before, boss: !!(window.__shardwild.world.boss)};
+    });
+    assert(held12.before.kills === 12 && held12.before.pct === '75' && !held12.boss, 'a full v30 bar should sit at 12/16 with no boss ' + JSON.stringify(held12));
     const rose = await page.evaluate(() => {
-      window.__shardwild.setClear(12);
+      window.__shardwild.setClear(16);
       const b = window.__shardwild.world.boss;
       return b ? {x: b.x, y: b.y, name: b.name} : null;
     });
     assert(rose && rose.name === 'Morvane, the Hollow Guard' && Math.hypot(rose.x - realm.w * 8 / 2, rose.y - realm.h * 8 / 2) < 8, 'boss is not at the center ' + JSON.stringify(rose));
-    assert(realm.n === 6, 'expected 6 realm beacons, got ' + JSON.stringify(realm));
+    assert(realm.n === 8, 'expected 8 realm beacons, got ' + JSON.stringify(realm));
     assert(realm.bands[0] > 0.72 && realm.bands[0] < 0.93, 'shore beacon band ' + realm.bands[0]);
     assert(realm.bands[3] > 0.12 && realm.bands[3] < 0.32, 'star beacon band ' + realm.bands[3]);
     await tapTag(page, r => r.tag === 'minimap');
     assert(await page.evaluate(() => window.__shardwild.mapOpen), 'realm map did not open');
     const locked = await page.evaluate(() => window.__shardwild.ui.filter(r => r.tag === 'beacon' && r.where === 'map'));
-    assert(locked.length === 6, 'map beacon icons ' + locked.length);
+    assert(locked.length === 8, 'map beacon icons ' + locked.length);
     assert(locked.every(b => !b.unlocked), 'realm beacons should start locked: ' + JSON.stringify(locked.map(b => b.beacon)));
     await page.evaluate(() => {
       const sw = window.__shardwild;
