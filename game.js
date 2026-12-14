@@ -1,7 +1,7 @@
 'use strict';
 /* Shardwild: an original mobile bullet-hell realm crawler. Plain JS + canvas, no build step. */
 (function(){
-const GAME_VERSION='v31';
+const GAME_VERSION='v32';
 const cv=document.getElementById('game');
 const ctx=cv.getContext('2d',{alpha:false});
 let W=1,H=1,DPR=1,S=4,VW=1,VH=1;
@@ -1166,14 +1166,50 @@ function drawProp(g,tx,ty,deco){
   const s=SPR['w:'+deco[0]+':'+deco[1]];
   if(s)g.drawImage(s.c,tx*TS-1,ty*TS-1);
 }
+const tileStampCache=new Map();
+function realmStamp(wd,x,y){
+  if(!wd||wd.isDungeon||wd.isHub||wd.isVault||wd.w<200)return null;
+  if(wd.lair&&wd.lair[x+','+y])return null;
+  const w=wd.w,tiles=wd.tiles,t=tiles[y*w+x];
+  if(x<2||y<2||x>=w-2||y>=wd.h-2)return null;
+  for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
+    if(tiles[(y+dy)*w+(x+dx)]!==t)return null;
+  }
+  const key=t+'|'+((hash2(x,y)*8)|0);
+  let hit=tileStampCache.get(key);
+  if(!hit){
+    const tile=paintWorldTile(wd,x,y);
+    const buf=new Uint8ClampedArray(TS*TS*4);
+    for(let py=0;py<TS;py++)for(let px=0;px<TS;px++){
+      const col=tile.col(px,py),p=(py*TS+px)*4;
+      buf[p]=col[0];buf[p+1]=col[1];buf[p+2]=col[2];buf[p+3]=255;
+    }
+    hit={buf:buf,deco:tile.deco||null};
+    if(tileStampCache.size<520)tileStampCache.set(key,hit);
+  }
+  return hit;
+}
+function blitStamp(d,width,tx,ty,buf){
+  for(let py=0;py<TS;py++){
+    const dst=((ty*TS+py)*width+tx*TS)*4,src=py*TS*4;
+    for(let i=0;i<TS*4;i++)d[dst+i]=buf[src+i];
+  }
+}
 function raster(wd,x0,y0,tw,th){
   const c=document.createElement('canvas');c.width=tw*TS;c.height=th*TS;
   const g=c.getContext('2d');g.imageSmoothingEnabled=false;
   const img=g.createImageData(c.width,c.height),d=img.data;
   const decos=[];
+  const cache=wd&&!wd.isDungeon&&!wd.isHub&&!wd.isVault&&wd.w>200;
   for(let ty=0;ty<th;ty++)for(let tx=0;tx<tw;tx++){
     const wx=x0+tx,wy=y0+ty;
     if(wx<0||wy<0||wx>=wd.w||wy>=wd.h)continue;
+    const stamp=cache?realmStamp(wd,wx,wy):null;
+    if(stamp){
+      blitStamp(d,c.width,tx,ty,stamp.buf);
+      if(stamp.deco)decos.push([tx,ty,stamp.deco]);
+      continue;
+    }
     // One neighbour pass per tile. Dungeons still paint through the 8x8 pieces; the realm does not.
     const tile=paintWorldTile(wd,wx,wy);
     if(tile.deco)decos.push([tx,ty,tile.deco]);
@@ -1207,12 +1243,35 @@ function rasterVoid(wd,x0,y0,tw,th){
   for(const deco of decos)drawProp(g,deco[0],deco[1],deco[2]);
   return c;
 }
+const MINI_COL=[];
+function miniCol(t){
+  let c=MINI_COL[t];
+  if(c)return c;
+  c=TCOL[t]||[36,32,48];
+  MINI_COL[t]=c;
+  return c;
+}
 function paintMinimap(wd){
   const mini=document.createElement('canvas');mini.width=wd.w;mini.height=wd.h;
   const mg=mini.getContext('2d'),img=mg.createImageData(wd.w,wd.h),md=img.data;
-  for(let y=0;y<wd.h;y++)for(let x=0;x<wd.w;x++){
-    const col=minimapRGB(wd,x,y),o=(y*wd.w+x)*4;
-    md[o]=col[0];md[o+1]=col[1];md[o+2]=col[2];md[o+3]=255;
+  // A 1200-tile map used to paint every tile through the full terrain shader.
+  // The minimap only needs a region color. Hubs and dungeons stay detailed.
+  if(wd.w*wd.h>100*100){
+    // One shader sample per tile type. Deep ocean and the broad biomes are flat
+    // enough that the map still matches the ground, without shading every tile.
+    const tiles=wd.tiles,n=tiles.length,ww=wd.w,cache=[];
+    for(let i=0;i<n;i++){
+      const t=tiles[i];
+      let c=cache[t];
+      if(!c){c=minimapRGB(wd,i%ww,(i/ww)|0);cache[t]=c;}
+      const o=i<<2;
+      md[o]=c[0];md[o+1]=c[1];md[o+2]=c[2];md[o+3]=255;
+    }
+  }else{
+    for(let y=0;y<wd.h;y++)for(let x=0;x<wd.w;x++){
+      const col=minimapRGB(wd,x,y),o=(y*wd.w+x)*4;
+      md[o]=col[0];md[o+1]=col[1];md[o+2]=col[2];md[o+3]=255;
+    }
   }
   mg.putImageData(img,0,0);
   wd.mini=mini;wd.map=mini;
@@ -1313,11 +1372,16 @@ function makeNoise(R,cells){
     return a+(b-a)*sx+(c-a)*sy+(a-b-c+d)*sx*sy;
   };
 }
-function genRealm(seed){
+function prepRealm(seed){
   const R=mulberry(seed),N=REALM_N,wd=mkWorld(N,N),cx=N/2,cy=N/2;
   const noise=makeNoise(R,10);
   const ph=R()*10;
-  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+  return {R:R,N:N,wd:wd,cx:cx,cy:cy,noise:noise,ph:ph,y:0};
+}
+function fillRealmRows(job,y0,y1){
+  const R=job.R,N=job.N,wd=job.wd,cx=job.cx,cy=job.cy,noise=job.noise,ph=job.ph;
+  const yA=y0|0,yB=Math.min(N,y1|0);
+  for(let y=yA;y<yB;y++)for(let x=0;x<N;x++){
     const dx=(x-cx)/(N/2),dy=(y-cy)/(N/2),geo=Math.hypot(dx,dy);
     const nx=x/N,ny=y/N;
     // Low-frequency wobble keeps each band a region. A steep octave folds the coast
@@ -1340,6 +1404,10 @@ function genRealm(seed){
     }
     wd.tiles[y*N+x]=t;wd.zone[y*N+x]=z;
   }
+  job.y=yB;
+}
+function finishRealm(job){
+  const R=job.R,N=job.N,wd=job.wd,cx=job.cx,cy=job.cy;
   function ring(rad,n,gapEvery,tile,zone){
     for(let i=0;i<n;i++){
       if(gapEvery&&i%gapEvery===0)continue;
@@ -1372,6 +1440,11 @@ function genRealm(seed){
   renderWorld(wd);
   wd.cx=cx*TS;wd.cy=cy*TS;wd.bossT=0;wd.boss=null;wd.clearKills=0;wd.eventT=100;wd.eventIx=0;
   return wd;
+}
+function genRealm(seed){
+  const job=prepRealm(seed);
+  fillRealmRows(job,0,job.N);
+  return finishRealm(job);
 }
 function placeLairs(wd,R,N,cx,cy){
   wd.lair={};wd.lairs=[];
@@ -1732,23 +1805,32 @@ function genHub(){
   return wd;
 }
 function genVault(){
-  const w=18,h=14,wd=mkWorld(w,h);wd.isVault=true;
+  const w=36,h=28,wd=mkWorld(w,h);wd.isVault=true;
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     let t=T_FLOOR;
     if(x===0||y===0||x===w-1||y===h-1)t=T_WALL;
-    if(x>=2&&x<=w-3&&y>=2&&y<=5)t=T_CARPET;
+    // Center runner from the chest aisle down to the exit. Chests stand off it.
+    if(x>=16&&x<=19&&y>=13&&y<=23)t=T_CARPET;
     wd.tiles[y*w+x]=t;wd.zone[y*w+x]=t===T_WALL?-1:0;
   }
   renderWorld(wd);
+  // Two symmetric rows in the upper half. Phone zoom still shows both, and the home button sits below them.
+  const cx=18;
   wd.chests=[
-    {i:0,x:3*TS+4,y:4*TS},
-    {i:1,x:7*TS+4,y:4*TS},
-    {i:2,x:11*TS+4,y:4*TS},
-    {i:3,x:15*TS+4,y:4*TS}
+    {i:0,x:(cx-6)*TS+4,y:6*TS+4},
+    {i:1,x:(cx+5)*TS+4,y:6*TS+4},
+    {i:2,x:(cx-6)*TS+4,y:11*TS+4},
+    {i:3,x:(cx+5)*TS+4,y:11*TS+4}
   ];
-  wd.portal={x:9*TS,y:11*TS+4};
-  wd.spawn={x:9*TS,y:8*TS+4};
+  wd.portal={x:cx*TS,y:18*TS+4};
+  wd.spawn={x:cx*TS,y:15*TS};
   wd.beacons=[];
+  const props=[];
+  // Braziers and banners flank the rows. Nothing sits on the exit label.
+  [[cx-9,4],[cx+8,4],[cx-9,13],[cx+8,13]].forEach(function(p){props.push({k:'vBrazier',x:p[0]*TS+4,y:p[1]*TS+4});});
+  [[2,7],[w-3,7],[2,16],[w-3,16]].forEach(function(p){props.push({k:'vBanner',x:p[0]*TS+4,y:p[1]*TS});});
+  [[cx-10,6],[cx+9,6],[cx-10,11],[cx+9,11]].forEach(function(p){props.push({k:'vPillar',x:p[0]*TS+4,y:p[1]*TS});});
+  wd.props=props;
   return wd;
 }
 
@@ -3751,7 +3833,7 @@ function createAudio(){
       comp=ctx.createDynamicsCompressor();
       comp.threshold.value=-18;comp.knee.value=10;comp.ratio.value=5;comp.attack.value=0.003;comp.release.value=0.12;
       sfxBus=ctx.createGain();sfxBus.gain.value=sfxOn?1:0;
-      musicBus=ctx.createGain();musicBus.gain.value=musicOn?0.42*musicVol:0;
+      musicBus=ctx.createGain();musicBus.gain.value=musicOn?0.62*musicVol:0;
       sfxBus.connect(comp);musicBus.connect(comp);comp.connect(master);master.connect(ctx.destination);
       const len=Math.floor(ctx.sampleRate*0.25);
       noiseBuf=ctx.createBuffer(1,len,ctx.sampleRate);
@@ -3764,7 +3846,7 @@ function createAudio(){
     if(!ctx)return;
     const now=ctx.currentTime;
     sfxBus.gain.setTargetAtTime(sfxOn?sfxVol:0,now,0.02);
-    musicBus.gain.setTargetAtTime(musicOn?0.42*musicVol:0,now,0.05);
+    musicBus.gain.setTargetAtTime(musicOn?0.62*musicVol:0,now,0.05);
   }
   function ready(){
     if(!unlocked||!sfxOn||!ctx)return false;
@@ -3868,17 +3950,71 @@ function createAudio(){
   const DRONE={haven:131,realm:110,boss:73,burrow:55,burrowBoss:41,hex:49,hexBoss:40,cinder:55,cinderBoss:36,sanctum:98,sanctumBoss:65,coil:73,coilBoss:55,throne:82,throneBoss:49};
   const MSTEP={haven:0.62,realm:0.46,boss:0.18,burrow:0.68,burrowBoss:0.46,hex:0.64,hexBoss:0.4,cinder:0.17,cinderBoss:0.11,sanctum:0.56,sanctumBoss:0.32,coil:0.42,coilBoss:0.3,throne:0.4,throneBoss:0.22};
   const DRONE_G={boss:0.02,burrowBoss:0.016,burrow:0.011,hexBoss:0.018,hex:0.012,cinderBoss:0.024,cinder:0.015,sanctumBoss:0.02,sanctum:0.011,haven:0.012,realm:0.012,coil:0.016,coilBoss:0.022,throne:0.014,throneBoss:0.024};
+  let leadA=null,leadB=null,leadOn=0,leadName='',themeStep=0.42;
+  function leadBus(){
+    if(!ctx)return null;
+    if(!leadA){
+      leadA=ctx.createGain();leadB=ctx.createGain();
+      leadA.gain.value=1;leadB.gain.value=0.0001;
+      leadA.connect(musicBus);leadB.connect(musicBus);
+    }
+    return leadOn?leadB:leadA;
+  }
+  function crossTo(m){
+    if(!ctx||m===leadName)return;
+    leadBus();
+    const now=ctx.currentTime;
+    if(!leadName){leadA.gain.setValueAtTime(1,now);leadB.gain.setValueAtTime(0.0001,now);leadOn=0;leadName=m;return;}
+    const cur=leadOn?leadB:leadA;
+    const nxt=leadOn?leadA:leadB;
+    if(!cur||!nxt)return;
+    try{
+      cur.gain.cancelScheduledValues(now);
+      nxt.gain.cancelScheduledValues(now);
+      cur.gain.setValueAtTime(Math.max(0.0001,cur.gain.value||1),now);
+      nxt.gain.setValueAtTime(0.0001,now);
+      cur.gain.linearRampToValueAtTime(0.0001,now+0.9);
+      nxt.gain.linearRampToValueAtTime(1,now+0.9);
+    }catch(e){}
+    leadOn=leadOn?0:1;
+    leadName=m;
+    musicStep=0;
+  }
+  function bossIntensity(){
+    if(!world||!P)return 0;
+    let e=null,bd=1e9;
+    const consider=function(o){
+      if(!o||!o.d||!(o.d.boss||o.d.event||o.d.dungeonBoss))return;
+      const d=Math.hypot(o.x-P.x,o.y-P.y);
+      if(d<bd){bd=d;e=o;}
+    };
+    consider(world.boss);
+    if(!e||bd>420){for(const o of world.enemies||[])consider(o);}
+    if(!e)return 0;
+    if(e.d.phases&&e.d.phases.length>1)return Math.max(0,e.phase|0);
+    const left=e.maxhp?e.hp/e.maxhp:1;
+    return left<0.25?3:left<0.5?2:left<0.75?1:0;
+  }
   function mood(){
-    if(layoutC.portrait||state!=='play'||!P||!world||!musicOn)return 'none';
-    if(typeof v30Mood==='function'){const extra=v30Mood();if(extra)return extra;}
+    // Portrait used to force silence, so a phone that had not rotated yet never started music.
+    if(state!=='play'||!P||!world||!musicOn)return 'none';
     if(world.isDungeon){
       const den=DUNGEONS[world.dungeonId]||DUNGEONS.tideclaw;
-      const hear=den.bossHear||200;
-      if(world.boss&&P&&Math.hypot(world.boss.x-P.x,world.boss.y-P.y)<hear)return den.musicBoss||'burrowBoss';
-      return den.music||'burrow';
+      const hear=den.bossHear||220;
+      if(world.boss&&Math.hypot(world.boss.x-P.x,world.boss.y-P.y)<hear)return 'boss';
+      return 'dungeon';
     }
-    if(!peaceful()&&world.boss&&Math.hypot(world.boss.x-P.x,world.boss.y-P.y)<340)return 'boss';
-    return peaceful()?'haven':'realm';
+    if(!peaceful()){
+      const nearBoss=world.boss&&Math.hypot(world.boss.x-P.x,world.boss.y-P.y)<360;
+      let nearEvent=false;
+      if(!nearBoss){for(const e of world.enemies){if(e.d&&e.d.event&&Math.hypot(e.x-P.x,e.y-P.y)<220){nearEvent=true;break;}}}
+      if(nearBoss||nearEvent)return 'boss';
+      const z=zoneAt(world,P.x,P.y);
+      if(z===6)return 'coast';
+      if(z===7)return 'highlands';
+      return 'middle';
+    }
+    return 'haven';
   }
   function updateDrone(m){
     if(!ctx)return;
@@ -3887,8 +4023,13 @@ function createAudio(){
       drone=ctx.createOscillator();droneG=ctx.createGain();drone.type='sine';droneG.gain.value=0.0001;
       drone.connect(droneG);droneG.connect(musicBus);drone.start();
     }
-    if(droneMood!==m){drone.frequency.setTargetAtTime((DRONE[m]||(typeof v30Drone==='function'&&v30Drone(m))||110),ctx.currentTime,0.4);droneMood=m;}
-    droneG.gain.setTargetAtTime((DRONE_G[m]||(typeof v30DroneG==='function'&&v30DroneG(m))||0.012),ctx.currentTime,0.25);
+    if(droneMood!==m){
+      const themed=typeof SW_MUSIC_V32!=='undefined'&&SW_MUSIC_V32[m]&&SW_MUSIC_V32[m].drone;
+      drone.frequency.setTargetAtTime((themed||DRONE[m]||(typeof v30Drone==='function'&&v30Drone(m))||110),ctx.currentTime,0.4);
+      droneMood=m;
+    }
+    const dg=typeof SW_MUSIC_V32!=='undefined'&&SW_MUSIC_V32[m]?0.028:(DRONE_G[m]||(typeof v30DroneG==='function'&&v30DroneG(m))||0.018);
+    droneG.gain.setTargetAtTime(m==='boss'?dg*(1+bossIntensity()*0.25):dg,ctx.currentTime,0.25);
   }
   function musicTone(freq,when,dur,type,gain,slide){
     if(!ctx)return;
@@ -3901,7 +4042,7 @@ function createAudio(){
       gn.gain.setValueAtTime(0.0001,when);
       gn.gain.exponentialRampToValueAtTime(Math.max(0.0002,gain),when+0.015);
       gn.gain.exponentialRampToValueAtTime(0.0001,when+Math.max(0.03,dur));
-      o.connect(gn);gn.connect(musicBus);
+      o.connect(gn);gn.connect(leadBus()||musicBus);
       o.start(when);o.stop(when+dur+0.03);
       notes++;
     }catch(e){}
@@ -3994,13 +4135,37 @@ function createAudio(){
     if(i%4===0)musicTone(f/2,t,0.36,'sine',0.008);
     if(i%4===2)noiseHit(t,0.012,240,0.05,'lowpass');
   }
+  function playTheme(m,t){
+    const table=typeof SW_MUSIC_V32!=='undefined'?SW_MUSIC_V32:null;
+    const T=table&&table[m];
+    if(!T||!T.notes||!T.notes.length)return false;
+    const phase=m==='boss'?bossIntensity():0;
+    themeStep=T.step*(m==='boss'?Math.max(0.55,1-phase*0.09):1);
+    const seq=T.notes,i=musicStep%seq.length,f=seq[i];
+    musicStep++;
+    const g=T.gain*(m==='boss'?(1+phase*0.32):1);
+    musicTone(f,t,m==='boss'?0.26:0.52,T.wave||'sine',g);
+    if(T.fifth&&i%2===0)musicTone(f*1.5,t+0.05,0.34,'sine',g*0.42);
+    if(m==='haven'&&i%4===0)musicTone(392,t+0.1,0.4,'sine',0.016);
+    if(m==='coast'&&i%3===0)musicTone(Math.min(1400,f*2),t+0.07,0.2,'sine',0.012);
+    if(m==='middle'&&i%4===0)musicTone(f/2,t,0.4,'sine',0.014);
+    if(m==='highlands'&&i%2===0)musicTone(f*1.25,t+0.03,0.22,'triangle',g*0.35);
+    if(m==='dungeon'&&i%4===0)musicTone(T.drone||82,t,0.36,'sine',0.022);
+    if(m==='boss'&&phase>=1)musicTone(T.drone||55,t,0.2,'square',0.018+phase*0.006,42);
+    if(m==='boss'&&phase>=2&&i%2===0)noiseHit(t,0.028+phase*0.008,phase>=3?480:160,0.07,phase>=3?'bandpass':'lowpass');
+    if(m==='boss'&&phase>=3&&i%4===0)musicTone(Math.min(1600,f*2),t+0.02,0.14,'square',0.014);
+    return true;
+  }
   function schedule(m){
-    if(!ctx||m==='none'){musicTime=0;return;}
+    if(!ctx||m==='none'){musicTime=0;leadName='';return;}
+    if(ctx.state!=='running')return;
+    crossTo(m);
     const now=ctx.currentTime;
     if(!musicTime||musicTime<now)musicTime=now+0.04;
-    const step=MSTEP[m]||(typeof v30Step==='function'&&v30Step(m))||0.42;let guard=0;
+    let step=MSTEP[m]||(typeof v30Step==='function'&&v30Step(m))||0.42;let guard=0;
     while(musicTime<now+0.25&&guard++<6){
-      if(typeof v30Schedule==='function'&&v30Schedule(m,musicTime)){}
+      if(playTheme(m,musicTime)){step=themeStep;}
+      else if(typeof v30Schedule==='function'&&v30Schedule(m,musicTime)){}
       else if(m==='burrow'||m==='burrowBoss')scheduleBurrow(m,musicTime,step);
       else if(m==='hex'||m==='hexBoss')scheduleHex(m,musicTime);
       else if(m==='cinder'||m==='cinderBoss')scheduleCinder(m,musicTime);
@@ -4029,7 +4194,7 @@ function createAudio(){
   function tick(){
     if(!unlocked||!ctx)return;
     try{
-      if(ctx.state==='suspended'&&(sfxOn||musicOn)){const p=ctx.resume();if(p&&p.catch)p.catch(function(){});}
+      if(ctx.state==='suspended'&&(sfxOn||musicOn)){const p=ctx.resume();if(p&&p.catch)p.catch(function(){});if(ctx.state!=='running')return;}
       const m=mood();
       updateDrone(m);schedule(m);
       if(state==='play'&&P&&sfxOn&&P.hp>0){
@@ -4047,7 +4212,8 @@ function createAudio(){
   }
   function setSfxVol(v){sfxVol=clamp(+v||0,0,1);if(sfxVol<=0)sfxOn=false;else sfxOn=true;apply();save();}
   function setMusicVol(v){musicVol=clamp(+v||0,0,1);musicOn=musicVol>0;apply();save();}
-  return {unlock:unlock,tick:tick,cycle:cycle,shoot:shoot,hit:hit,kill:kill,hurt:hurt,ability:ability,potion:potion,drop:drop,pickup:pickup,equip:equip,level:level,beacon:beacon,teleport:teleport,portal:portal,roar:roar,phase:phase,death:death,setSfxVol:setSfxVol,setMusicVol:setMusicVol,tone:musicTone,
+  function setMusicOn(on){musicOn=!!on;if(musicOn&&musicVol<=0)musicVol=0.8;apply();save();}
+  return {unlock:unlock,tick:tick,cycle:cycle,shoot:shoot,hit:hit,kill:kill,hurt:hurt,ability:ability,potion:potion,drop:drop,pickup:pickup,equip:equip,level:level,beacon:beacon,teleport:teleport,portal:portal,roar:roar,phase:phase,death:death,setSfxVol:setSfxVol,setMusicVol:setMusicVol,setMusicOn:setMusicOn,tone:musicTone,
     get unlocked(){return unlocked;},get sfxOn(){return sfxOn;},get musicOn(){return musicOn;},get sfxVol(){return sfxVol;},get musicVol(){return musicVol;},get mood(){return mood();},
     get played(){return played;},get notes(){return notes;},
     state:function(){return ctx?ctx.state:'none';}};
@@ -4130,19 +4296,29 @@ function migrateChar(s){
 }
 function blankRoster(){return {active:null,slots:Array.from({length:SLOTN},()=>null)};}
 function persistRoster(){try{store.set(CHARSK,JSON.stringify(roster));}catch(e){}}
-function freshVault(){const chests=[];for(let i=0;i<VAULT_N;i++)chests.push(Array.from({length:VAULT_SLOTS},()=>null));return {chests};}
+function blankChest(n){const a=[];for(let i=0;i<n;i++)a.push(null);return a;}
+function freshVault(){
+  const chests=[];const sizes=[];
+  for(let i=0;i<VAULT_N;i++){chests.push(blankChest(VAULT_SLOTS));sizes.push(VAULT_SLOTS);}
+  return {chests:chests,sizes:sizes,ver:32};
+}
 let vaultData=null;
 function loadVault(){
   if(vaultData)return vaultData;
   let parsed=null;
   try{parsed=JSON.parse(store.get(VAULTK));}catch(e){}
   const data=freshVault();
-  let migrated=false;
+  let migrated=!parsed||!parsed.ver||parsed.ver<32||!parsed.sizes;
   if(parsed&&Array.isArray(parsed.chests)){
     for(let i=0;i<VAULT_N;i++){
       const src=parsed.chests[i];
       if(!Array.isArray(src))continue;
-      for(let s=0;s<VAULT_SLOTS;s++){
+      let size=VAULT_SLOTS;
+      if(parsed.sizes&&typeof parsed.sizes[i]==='number')size=clamp(parsed.sizes[i]|0,VAULT_SLOTS,16);
+      else if(src.length>VAULT_SLOTS)size=clamp(src.length,VAULT_SLOTS,16);
+      data.sizes[i]=size;
+      data.chests[i]=blankChest(size);
+      for(let s=0;s<size&&s<src.length;s++){
         data.chests[i][s]=src[s]||null;
         if(data.chests[i][s]&&migrateItem(data.chests[i][s]))migrated=true;
       }
@@ -5868,7 +6044,8 @@ function drawGate(g,a){
 }
 function render(){
   ctx.setTransform(1,0,0,1,0,0);ctx.imageSmoothingEnabled=false;uiRects=[];
-  if(layoutC.portrait){drawRotateOverlay();return;}
+  if(state==='play'&&layoutC.portrait&&P&&world)touchChest();
+  if(layoutC.portrait&&!(chestModal||lootOpen||settingsOpen||questOpen||mapOpen)){drawRotateOverlay();return;}
   if(state==='title'){drawTitle();return;}
   const play=layoutC.play;
   const ox=Math.round((P.x-VW/2)*S),oy=Math.round((P.y-VH/2)*S);camX=ox/S;camY=oy/S;
@@ -5902,10 +6079,10 @@ function render(){
     }
     const ch=world.chest;
     if(ch){
-      const bob=Math.sin(time*2)*0.6,s=SPR.chest;
-      drawSpr(s,ch.x-9,ch.y-11+bob,18,16);
+      drawWorldChest(ch.x,ch.y,!!nearChest());
       labels.push([ch.x,ch.y-18,'TEST CHEST','#ffb347']);
     }
+    if(world.book)drawPulpit(world.book);
     const vp=world.vault;
     if(vp){
       drawPortalSpr('portalVault',vp.x,vp.y);
@@ -5916,9 +6093,14 @@ function render(){
     const p=world.portal;
     if(p){drawPortalSpr('portalExit',p.x,p.y);labels.push([p.x,p.y-14,'Haven Exit','#ffd34a']);}
     for(const c of world.chests||[]){
-      const bob=Math.sin(time*2+c.i)*0.6;
-      drawSpr(SPR.chest,c.x-9,c.y-11+bob,18,16);
+      const open=nearVaultChest()&&nearVaultChest().i===c.i;
+      drawWorldChest(c.x,c.y,!!open);
       labels.push([c.x,c.y-16,'Chest '+(c.i+1),'#e7c98a']);
+    }
+    for(const d of world.props||[]){
+      const s=SPR[d.k];if(!s)continue;
+      if(d.x<x0-20||d.x>x1+20||d.y<y0-24||d.y>y1+20)continue;
+      drawSpr(s,d.x-s.w/2,d.y-s.h+2,s.w,s.h);
     }
     labels.push([world.spawn.x,world.spawn.y+16,'The Vault','#7dffe0']);
   }
@@ -5931,8 +6113,7 @@ function render(){
     labels.push([world.spawn.x,world.spawn.y+16,world.dname||'Dungeon','#ffb070']);
     for(const c of world.lootChests||[]){
       if(c.open||c.x<x0-16||c.x>x1+16||c.y<y0-16||c.y>y1+16)continue;
-      const bob=Math.sin(time*2)*0.5;
-      drawSpr(SPR.chest,c.x-9,c.y-11+bob,18,16);
+      drawWorldChest(c.x,c.y,false);
     }
   }
   for(const p of world.portals||[]){
@@ -6403,10 +6584,12 @@ function drawHUD(){
   const evs=world.enemies.filter(e=>e.d.event);
   if(evs.length){const banner=evs.map(e=>e.d.short||e.name).join('  ·  ');ctx.fillStyle='rgba(20,12,8,.72)';const bw=Math.min(play.w-16,Math.max(160,banner.length*8+28));const by=Math.max(my+4,barBottom+2);ctx.fillRect(play.x+(play.w-bw)/2,by,bw,18);txt('EVENT  '+banner,play.x+play.w/2,by+9,11,'#ffe9a0','center',false);}
   const stack=toasts.slice(-3);
+  // Bottom margin, in the gap between the sticks. Lift only enough to clear the Enter button.
+  const portalUp=portalChoices().length>0;
+  let ty2=play.h-safe.b-(portalUp?92:22)-(stack.length-1)*15;
   const floor=Math.max(bossBlockBottom+22,eventBlockBottom+20,barBottom+22);
-  let ty2=play.h-78-(stack.length-1)*16;
   if(ty2<floor)ty2=floor;
-  for(const t of stack){ctx.globalAlpha=Math.min(1,t.life);fitTxt(t.t,play.x+play.w/2,ty2,13,t.col,Math.max(40,play.w-24),'center');ty2+=16;}ctx.globalAlpha=1;
+  for(const t of stack){ctx.globalAlpha=Math.min(1,t.life);fitTxt(t.t,play.x+play.w/2,ty2,13,t.col,Math.max(40,play.w-24),'center');ty2+=15;}ctx.globalAlpha=1;
   drawSidePanel();
   drawEnterButton();
   const tipRef=(ptr&&ptr.tip&&ptr.ref)||(heldTip&&heldTip.ref);
@@ -6425,7 +6608,7 @@ function portalChoices(){
     list.push({x,y,name,col,fn,d});
   };
   if(world.isHub){
-    if(world.portal)add(world.portal.x,world.portal.y,'Shardwild','#c9b0ff',enterRealm);
+    if(world.portal)add(world.portal.x,world.portal.y,'Shardwild','#c9b0ff',beginRealmLoad);
     if(world.vault)add(world.vault.x,world.vault.y,'Vault','#7dffe0',enterVault);
   }else if(world.isVault){
     if(world.portal)add(world.portal.x,world.portal.y,'Haven','#ffd34a',leaveVault);
@@ -6458,12 +6641,21 @@ function drawEnterButton(){
 function drawVaultPanel(Pnl,inner,gap,x0,y0,slot,chest){
   const bottom=Pnl.y+Pnl.h-4;
   let y=y0;
-  fitTxt('VAULT CHEST '+(chest.i+1),x0,y+6,12,'#7dffe0',inner);y+=16;
-  fitTxt('shared by every hero',x0,y+4,10,'#c8efe4',inner);y+=14;
+  const n=vaultSize(chest.i);
+  fitTxt('VAULT '+(chest.i+1)+'  '+n+' slots',x0,y+6,12,'#7dffe0',inner);y+=16;
+  miniBtn(x0,y,inner,18,'Sort','#e7c98a',()=>sortVault(chest.i),{tag:'vault-sort'});
+  y+=20;
+  const cost=vaultUpgradeCost(n);
+  const upLabel=n>=16?'Maxed':'Upgrade: '+cost+' elixirs';
+  miniBtn(x0,y,inner,18,upLabel,n>=16?'#8a8098':'#7dffe0',()=>upgradeVault(chest.i),{tag:'vault-upgrade',label:upLabel});
+  y+=20;
+  fitTxt('Tap or double-tap moves',x0,y+4,10,'#c8efe4',inner);y+=14;
   const slots=vaultSlots(chest.i)||[];
+  const rows=Math.ceil(n/4);
   let s=slot;
-  if(y+2*(s+gap)>bottom)s=clamp(Math.floor((bottom-y-gap)/2),18,slot);
-  for(let i=0;i<8;i++){
+  const room=bottom-y;
+  if(rows*(s+gap)>room)s=clamp(Math.floor((room-(rows-1)*gap)/rows),16,slot);
+  for(let i=0;i<n;i++){
     const ix=x0+(i%4)*(s+gap),iy=y+Math.floor(i/4)*(s+gap),it=slots[i]||null;
     if(iy+s>bottom+1)break;
     drawSlot(ix,iy,s,it,slotHot(ix,iy,s));
@@ -6974,6 +7166,19 @@ buildSprites();buildGear();resize();
 let last=performance.now();
 function frame(t){
   const raw=(t-last)/1000;last=t;const dt=Math.min(0.05,Math.max(0,raw));if(raw>0)fps=fps*0.95+0.05/Math.max(raw,0.001);
+  if(loadJob){
+    try{
+      const slice=performance.now();
+      let guard=0;
+      while(!loadHold&&!loadJob.hold&&guard++<6&&performance.now()-slice<18){
+        if(loadJob.step()){loadJob.finish();break;}
+      }
+      if(loadJob)drawLoadScreen();
+    }catch(err){console.error(err);if(loadJob){loadJob=null;}}
+    AUD.tick();
+    requestAnimationFrame(frame);
+    return;
+  }
   try{update(dt);render();}catch(err){console.error(err);}
   AUD.tick();
   requestAnimationFrame(frame);
@@ -8988,11 +9193,32 @@ function ensureSearch(){
   inp.addEventListener('input',()=>{chestQ=inp.value;});
   document.body.appendChild(inp);chestSearch=inp;return inp;
 }
-function drawChestModal(){
-  const play=layoutC.play,u=hudArtPx();
-  const x=play.x+6,y=6,w=Math.max(280,play.w-12);
+function chestModalBox(){
+  const play=layoutC.play,hb=layoutC.heroes;
   const stickTop=Math.min(layoutC.moveAnchor.y,layoutC.aimAnchor.y)-layoutC.stickR-8;
-  const h=Math.max(160,Math.min(play.h-12,stickTop-y));
+  let x=play.x+8,y=8,w=Math.max(200,play.w-16),h=Math.max(150,stickTop-y);
+  if(hb){
+    const right=hb.x+hb.w+8;
+    const sideW=play.x+play.w-8-right;
+    // Heroes sits under the minimap. Keep the chest to its right so the button stays clear and the grid stays tall.
+    if(right<play.x+play.w*0.62&&sideW>=280){x=right;w=sideW;y=8;h=Math.max(180,stickTop-8);}
+    else{
+      const below=hb.y+hb.h+6;
+      if(stickTop-below>=160){y=below;h=stickTop-y;}
+    }
+  }
+  if(y+h>stickTop-2)h=Math.max(140,stickTop-y-2);
+  if(hb&&x<hb.x+hb.w&&x+w>hb.x&&y<hb.y+hb.h&&y+h>hb.y){
+    const below=hb.y+hb.h+6;
+    if(stickTop-below>=150){y=below;h=stickTop-below;}
+    else{x=hb.x+hb.w+8;w=Math.max(220,play.x+play.w-8-x);}
+  }
+  return {x:x,y:y,w:w,h:h};
+}
+function drawChestModal(){
+  const u=hudArtPx();
+  const box=chestModalBox();
+  const x=box.x,y=box.y,w=box.w,h=box.h;
   uiNine('panel',x,y,w,h,u);
   addRect(x,y,w,h,null,'panel',{tag:'chest-modal'});
   let yy=y+8;
@@ -9018,33 +9244,44 @@ function drawChestModal(){
   if(typeof CHEST_UI!=='undefined')uiArt('close',CHEST_UI.icons.close,INV_UI.pal,cx+4,yy+4,u);
   addRect(cx,yy,22,22,()=>{chestModal=false;chestShut=true;blurSearch();},'button',{tag:'chest-close'});
   yy+=26;
-  const tabs=CHEST_CATS,tw=(w-16-(tabs.length-1)*3)/tabs.length;
+  const tabs=CHEST_CATS;
+  const tabGap=3,tabRowH=22;
+  const perTab=Math.max(4,Math.min(tabs.length,Math.floor((w-16+tabGap)/(52+tabGap))));
+  const tw=(w-16-(perTab-1)*tabGap)/perTab;
   tabs.forEach((t,i)=>{
-    const tx=x+8+i*(tw+3),on=chestCat===t[0];
-    uiNine(on?'tabOn':'tabOff',tx,yy,tw,22,u);
-    fitTxt(t[1],tx+tw/2,yy+12,11,on?'#ffd34a':'#b7b0c8',tw-4,'center');
-    addRect(tx,yy,tw,22,()=>{chestCat=t[0];chestScroll=0;},'button',{tag:'chest-tab',tab:t[0]});
+    const col=i%perTab,row=(i/perTab)|0;
+    const tx=x+8+col*(tw+tabGap),ty=yy+row*(tabRowH+2),on=chestCat===t[0];
+    uiNine(on?'tabOn':'tabOff',tx,ty,tw,tabRowH,u);
+    fitTxt(t[1],tx+tw/2,ty+12,11,on?'#ffd34a':'#b7b0c8',tw-4,'center');
+    addRect(tx,ty,tw,tabRowH,()=>{chestCat=t[0];chestScroll=0;},'button',{tag:'chest-tab',tab:t[0]});
   });
-  yy+=26;
-  chip(x+8,yy,36,20,'Any',chestWho==='any',()=>{chestWho='any';chestScroll=0;},{tag:'chest-tab',tab:'any'});
-  chip(x+48,yy,40,20,'Mine',chestWho==='mine',()=>{chestWho='mine';chestScroll=0;});
-  let cx2=x+94;
-  const hero=layoutC.heroes;
-  if(hero&&yy<hero.y+hero.h&&yy+20>hero.y)cx2=Math.max(cx2,hero.x+hero.w+6);
+  yy+=Math.ceil(tabs.length/perTab)*(tabRowH+2)+4;
+  let hx=x+8;
+  function chipAdvance(dw,dh){
+    if(hx+dw>x+w-8){hx=x+8;yy+=dh+3;}
+  }
+  chipAdvance(36,20);
+  chip(hx,yy,36,20,'Any',chestWho==='any',()=>{chestWho='any';chestScroll=0;},{tag:'chest-tab',tab:'any'});
+  hx+=40;
+  chipAdvance(40,20);
+  chip(hx,yy,40,20,'Mine',chestWho==='mine',()=>{chestWho='mine';chestScroll=0;});
+  hx+=44;
   CLASSKEYS.forEach(k=>{
+    chipAdvance(20,20);
     const on=chestWho===k;
-    uiNine(on?'slotSelect':'slot',cx2,yy,20,20,u);
-    const sp=SPR[k];if(sp)drawSpr(sp,cx2+1,yy+1,18,18);
-    addRect(cx2,yy,20,20,()=>{chestWho=k;chestCat='all';chestScroll=0;},'button',{tag:'chest-tab',tab:k});
-    cx2+=22;
+    uiNine(on?'slotSelect':'slot',hx,yy,20,20,u);
+    const sp=SPR[k];if(sp)drawSpr(sp,hx+1,yy+1,18,18);
+    addRect(hx,yy,20,20,()=>{chestWho=k;chestCat='all';chestScroll=0;},'button',{tag:'chest-tab',tab:k});
+    hx+=22;
   });
   yy+=24;
   const tiers=[['all','All'],[0,'T0'],[1,'T1'],[2,'T2'],[3,'T3'],[4,'T4'],[5,'T5'],[6,'T6'],[7,'T7'],['ut','UT'],['test','Test']];
-  let tx2=x+8;
+  let tx2=x+8,tierY=yy;
   tiers.forEach(t=>{
     const on=!chestTiers?t[0]==='all':!!chestTiers[t[0]];
     const tw2=t[0]==='all'||t[0]==='ut'||t[0]==='test'?36:28;
-    chip(tx2,yy,tw2,18,t[1],on,()=>{
+    if(tx2+tw2>x+w-8){tx2=x+8;tierY+=21;}
+    chip(tx2,tierY,tw2,18,t[1],on,()=>{
       if(t[0]==='all'){chestTiers=null;return;}
       if(!chestTiers)chestTiers={};
       chestTiers[t[0]]=!chestTiers[t[0]];
@@ -9053,12 +9290,13 @@ function drawChestModal(){
     },{tag:'chest-tier',tab:String(t[0])});
     tx2+=tw2+3;
   });
-  yy+=22;
+  yy=tierY+22;
   const list=chestFiltered();
-  const slot=31,gap=3,labelW=66;
-  const gridTop=yy,gridH=h-(yy-y)-28;
+  let slot=31,gap=3,labelW=66;
+  const gridTop=yy,gridH=Math.max(0,h-(yy-y)-30);
+  if(gridH<34&&gridH>=24)slot=Math.max(22,Math.floor(gridH-4));
   const rowH=slot+gap;
-  const maxRows=Math.max(1,Math.floor(gridH/rowH));
+  const maxRows=Math.max(gridH>=slot?1:0,Math.floor(gridH/rowH));
   chestScroll=clamp(chestScroll,0,Math.max(0,rows.length-maxRows));
   const shown=rows.slice(chestScroll,chestScroll+maxRows);
   shown.forEach((row,ri)=>{
@@ -9086,15 +9324,10 @@ function drawChestModal(){
   const fy=y+h-24;
   miniBtn(x+8,fy,28,20,'<','#c9b0ff',()=>{chestScroll=Math.max(0,chestScroll-maxRows);},{tag:'chest-prev'});
   miniBtn(x+40,fy,28,20,'>','#c9b0ff',()=>{chestScroll=Math.min(Math.max(0,rows.length-maxRows),chestScroll+maxRows);},{tag:'chest-next'});
-  const a=chestScroll+1,b=Math.min(rows.length,chestScroll+maxRows);
+  const a=maxRows?chestScroll+1:0,b=Math.min(rows.length,chestScroll+maxRows);
   txt('Rows '+a+'-'+b+' / '+Math.max(1,rows.length),x+76,fy+10,11,'#ffe9a0');
-  txt(chestFlashT>0?chestFlash:'Tap = equip if you can, else copy · Hold = details · Drag = drop on a slot',x+250,fy+10,10,'#b7b0c8');
   const setTier=!chestTiers?5:(Object.keys(chestTiers).map(Number).find(n=>n>=0)??5);
-  miniBtn(x+w-132,fy,120,20,'Full set T'+setTier,'#ffd34a',()=>equipFullSet(setTier),{tag:'chest-full'});
-  if(world&&world.isHub&&layoutC.heroes){
-    const hb=layoutC.heroes;
-    sqBtn(hb.x,hb.y,hb.w,hb.h,'Heroes','#c9b0ff',openCharSelect,{tag:'char-select'});
-  }
+  miniBtn(x+w-124,fy,112,20,'Full set T'+setTier,'#ffd34a',()=>equipFullSet(setTier),{tag:'chest-full'});
 }
 function visibleRows(){return 6;}
 function countShown(){return chestFiltered().length;}
@@ -9184,11 +9417,14 @@ window.v30Mood=function(){
 /* ---------------- settings ---------------- */
 let settingsOpen=false,dragSlider=null;
 function drawSettings(){
-  const w=280,h=160,x=(layoutC.play.w-w)/2,y=48;
+  const w=Math.min(300,layoutC.play.w-16),h=210,x=Math.max(8,(layoutC.play.w-w)/2),y=36;
   panel(x,y,w,h,0.96);
   txt('Settings',x+w/2,y+18,16,'#ffd34a','center');
-  slider(x+16,y+48,w-32,'Music',AUD.musicVol,v=>AUD.setMusicVol(v),'music');
-  slider(x+16,y+88,w-32,'Effects',AUD.sfxVol,v=>AUD.setSfxVol(v),'sfx');
+  slider(x+16,y+44,w-32,'Music',AUD.musicVol,v=>AUD.setMusicVol(v),'music');
+  slider(x+16,y+84,w-32,'Effects',AUD.sfxVol,v=>AUD.setSfxVol(v),'sfx');
+  const muted=!AUD.musicOn;
+  miniBtn(x+16,y+128,w-32,26,muted?'Music muted':'Mute music',muted?'#ff8a8a':'#9fe0ff',()=>AUD.setMusicOn(!AUD.musicOn),{tag:'music-mute'});
+  txt('Saved on this device',x+16,y+162,10,'#b7b0c8');
   miniBtn(x+w-70,y+h-32,54,22,'Close','#c9b0ff',()=>{settingsOpen=false;},{tag:'settings-close'});
   addRect(x,y,w,h,null,'panel',{tag:'settings-panel'});
 }
@@ -10142,9 +10378,7 @@ function placeV31Beacon(wd,id,name,zone,ang,dd,ground){
   wd.beacons.push({id,name,place:'realm',x:(p.tx+0.5)*TS,y:(p.ty+0.5)*TS});
   if(BEACON_ALL.indexOf(id)<0)BEACON_ALL.push(id);
 }
-const _gen31=genRealm;
-genRealm=function(seed){
-  const wd=_gen31(seed);
+function applyV31Realm(wd){
   placeV31Beacon(wd,'coast','Drowned Coast',6,0.2,0.90,T_TIDESAND);
   placeV31Beacon(wd,'high','Shard Highlands',7,2.4,0.07,T_PLATEAU);
   const N=wd.w;
@@ -10155,7 +10389,9 @@ genRealm=function(seed){
   }
   if(wd.mini)paintMinimap(wd);
   return wd;
-};
+}
+const _gen31=genRealm;
+genRealm=function(seed){return applyV31Realm(_gen31(seed));};
 const _place31=placeLairs;
 placeLairs=function(wd,R,N,cx,cy){
   _place31(wd,R,N,cx,cy);
@@ -10400,9 +10636,6 @@ drawHUD=function(){
   _draw31();
   if(state==='play'&&world&&P){
     ctx.save();ctx.setTransform(S,0,0,S,-camX*S,-camY*S);
-    if(world.isHub&&world.book&&SPR.lootBook){
-      drawSpr(SPR.lootBook,world.book.x-13,world.book.y-22,26,26);
-    }
     ctx.restore();
     if(shardCount()>0&&layoutC.panel.w>80){
       const Pnl=layoutC.panel;
@@ -10606,7 +10839,258 @@ spriteFrame=function(e){
   }
   return _spriteFrame31(e);
 };
-window.__shardwild.version='v31';
+/* ---------------- Shardwild v32 ---------------- */
+(function(){
+  const cols={
+    0:[38,92,176],1:[168,156,110],2:[214,190,128],3:[78,148,68],4:[92,78,64],5:[118,112,128],6:[120,64,96],
+    7:[46,96,48],8:[110,104,98],101:[226,234,242],102:[186,160,112],103:[198,232,248],
+    104:[70,174,192],105:[196,176,122],106:[156,112,196],107:[176,136,214],108:[214,240,255]
+  };
+  for(const k in cols)MINI_COL[k]=cols[k];
+})();
+function menuOpenV32(){return !!(chestModal||settingsOpen||questOpen||lootOpen||mapOpen);}
+function drawWorldChest(x,y,open){
+  const sp=open?(SPR.chestOpen||SPR.chest):(SPR.chestShut||SPR.chest);
+  if(!sp)return;
+  drawSpr(sp,Math.round(x-8),Math.round(y-12),16,16);
+}
+function drawPulpit(book){
+  if(!book||menuOpenV32())return;
+  const sp=SPR.pulpit||SPR.lootBook;
+  if(!sp)return;
+  const w=16,h=16;
+  drawSpr(sp,Math.round(book.x-8),Math.round(book.y-14),w,h);
+}
+if(typeof SW_ART_V32!=='undefined'){
+  const A=SW_ART_V32;
+  SPR.chestShut=mkRaw(A.chestClosed.rows,A.chestClosed.pal);
+  SPR.chestOpen=mkRaw(A.chestOpen.rows,A.chestOpen.pal);
+  SPR.pulpit=mkRaw(A.pulpit.rows,A.pulpit.pal);
+  SPR.loadSplash=mkRaw(A.splash.rows,A.splash.pal);
+  SPR.vBrazier=mkRaw(A.vaultBrazier.rows,A.vaultBrazier.pal);
+  SPR.vBanner=mkRaw(A.vaultBanner.rows,A.vaultBanner.pal);
+  SPR.vPillar=mkRaw(A.vaultPillar.rows,A.vaultPillar.pal);
+}
+const LOAD_BEFORE_MS=8857;
+let loadJob=null,loadHold=false;
+window.__shardwild.holdLoad=function(on){loadHold=!!on;if(loadJob)loadJob.hold=!!on;};
+window.__shardwild.loadState=function(){return loadJob?{p:loadJob.p,label:loadJob.label,on:true}:{on:false,ms:window.__shardwild.loadMs||0,before:8857};};
+function drawLoadScreen(){
+  if(!loadJob)return;
+  ctx.setTransform(DPR,0,0,DPR,0,0);ctx.imageSmoothingEnabled=false;
+  ctx.fillStyle='#120f1c';ctx.fillRect(0,0,W,H);
+  const art=SPR.loadSplash;
+  if(art&&art.c){
+    const sc=Math.max(3,Math.min(7,Math.floor(Math.min(W*0.7,H*0.36)/Math.max(art.w,1))));
+    ctx.drawImage(art.c,(W-art.w*sc)/2,Math.round(H*0.22),art.w*sc,art.h*sc);
+  }
+  txt('SHARDWILD',W/2,Math.round(H*0.64),20,'#ffd34a','center');
+  txt(loadJob.label||'Loading',W/2,Math.round(H*0.70),14,'#c9b0ff','center');
+  const bw=Math.min(300,W-40),bh=16,bx=(W-bw)/2,by=Math.round(H*0.76);
+  ctx.fillStyle='#1a1428';ctx.fillRect(bx,by,bw,bh);
+  ctx.fillStyle='#ffd34a';ctx.fillRect(bx+2,by+2,Math.max(0,(bw-4)*clamp(loadJob.p||0,0,1)),bh-4);
+  ctx.strokeStyle='#e7c98a';ctx.lineWidth=2;ctx.strokeRect(bx,by,bw,bh);
+  txt(Math.round(clamp(loadJob.p||0,0,1)*100)+'%',W/2,by+bh+16,13,'#fff6d0','center');
+}
+function beginRealmLoad(){
+  if(loadJob)return;
+  if(realm){enterRealm();return;}
+  if(!P)return;
+  const job=prepRealm(P.seed);
+  const t0=performance.now();
+  let phase=0;
+  loadJob={p:0.02,label:'Charting the disc',step:function(){
+    if(phase===0){
+      const y1=Math.min(job.N,job.y+36);
+      fillRealmRows(job,job.y,y1);
+      this.p=0.04+0.5*(job.y/job.N);
+      this.label=job.y<job.N*0.5?'Charting the disc':'Raising the coast';
+      if(job.y>=job.N)phase=1;
+      return false;
+    }
+    if(phase===1){this.label='Setting lairs and beacons';this.p=0.6;job.wd=finishRealm(job);phase=2;return false;}
+    if(phase===2){this.label='Dressing the wilds';this.p=0.76;dressRealm(job.wd);phase=3;return false;}
+    if(phase===3){this.label='Painting the map';this.p=0.9;applyV31Realm(job.wd);phase=4;return false;}
+    this.label='Opening the gate';this.p=1;return true;
+  },finish:function(){
+    const ms=Math.round(performance.now()-t0);
+    realm=job.wd;
+    loadJob=null;
+    enterRealm();
+    if(window.__shardwild){window.__shardwild.loadMs=ms;window.__shardwild.loadBeforeMs=LOAD_BEFORE_MS;}
+  }};
+}
+function vaultSize(i){
+  const v=loadVault();
+  return clamp((v.sizes&&v.sizes[i])||VAULT_SLOTS,VAULT_SLOTS,16);
+}
+function vaultUpgradeCost(n){if((n|0)>=16)return 0;return (n|0)<=8?3:5;}
+function sortVault(i){
+  const slots=vaultSlots(i);if(!slots)return;
+  const order={weapon:0,ability:1,armor:2,ring:3,elixir:4,hp:5,mp:6,mastery:7,dungeonkey:8,beaconkey:9};
+  const items=slots.filter(Boolean);
+  items.sort(function(a,b){
+    const ka=order[a.kind]!=null?order[a.kind]:12,kb=order[b.kind]!=null?order[b.kind]:12;
+    if(ka!==kb)return ka-kb;
+    if((b.tier|0)!==(a.tier|0))return (b.tier|0)-(a.tier|0);
+    return String(a.name||'').localeCompare(String(b.name||''));
+  });
+  for(let s=0;s<slots.length;s++)slots[s]=items[s]||null;
+  saveVault();toast('Chest sorted','#7dffe0');
+}
+function takeElixirs(n){
+  if(!P)return false;
+  let have=0;
+  for(const it of P.inv)if(it&&it.kind==='elixir')have++;
+  if(have<n)return false;
+  let left=n;
+  for(let i=0;i<P.inv.length&&left;i++)if(P.inv[i]&&P.inv[i].kind==='elixir'){P.inv[i]=null;left--;}
+  return true;
+}
+function upgradeVault(i){
+  const v=loadVault();
+  const n=vaultSize(i);
+  if(n>=16){toast('This chest is as large as it gets','#e7c98a');return;}
+  const cost=vaultUpgradeCost(n);
+  if(!takeElixirs(cost)){toast('Needs '+cost+' stat elixirs','#ff8a8a');return;}
+  const next=Math.min(16,n+4);
+  const slots=v.chests[i];
+  while(slots.length<next)slots.push(null);
+  v.sizes[i]=next;
+  saveVault();saveGame();
+  toast('Chest holds '+next+' slots','#7dffe0');
+  AUD.equip();
+}
+let lastVaultTap=null;
+function vaultQuick(ref){
+  if(!ref||!P)return false;
+  if(ref.area==='vault')return moveToFirstEmpty(ref);
+  if(ref.area==='inv'){const c=nearVaultChest();if(!c)return false;return depositVault(ref,c);}
+  return false;
+}
+const _tap32=tapRef;
+tapRef=function(ref){
+  if(ref&&world&&world.isVault&&nearVaultChest()&&(ref.area==='inv'||ref.area==='vault')){
+    const now=performance.now();
+    lastVaultTap={t:now,area:ref.area,i:ref.i};
+    if(vaultQuick(ref))return;
+  }
+  return _tap32(ref);
+};
+function mkV32(def){
+  const dung=def.where==='dungeon'||def.where==='mega';
+  const event=def.where==='event'||def.where==='king';
+  let it;
+  if(def.kind==='weapon'){
+    it=mkWeapon(def.w,6);
+    Object.assign(it,{tier:8,name:def.name,dungeonUt:dung,eventUt:event,utSource:def.bossId,sprId:def.id,utId:def.id,
+      dmin:def.dmin,dmax:def.dmax,shots:def.shots||1,spread:def.spread||0,pierce:!!def.pierce,range:def.range||100,
+      speed:200,rate:def.rateFire||it.rate,r:2.4,col:def.colors[0],shot:'dot',fx:def.fx||null,v32:true,blurb:def.statLine});
+  }else if(def.kind==='armor'){
+    it=mkArmor(def.a,6);
+    Object.assign(it,{tier:8,name:def.name,def:def.def|0,hp:def.hp||0,mp:def.mp||0,dungeonUt:dung,eventUt:event,
+      utSource:def.bossId,sprId:def.id,utId:def.id,immune:def.immune||null,v32:true,blurb:def.statLine});
+  }else if(def.kind==='ring'){
+    it={id:itemId++,kind:'ring',tier:8,name:def.name,st:Object.assign({},def.st||{}),dungeonUt:dung,eventUt:event,
+      utSource:def.bossId,sprId:def.id,utId:def.id,v32:true,blurb:def.statLine};
+  }else{
+    it=mkAbility(def.cls,4);
+    Object.assign(it,{tier:8,name:def.name,dungeonUt:dung,eventUt:event,utSource:def.bossId,sprId:def.id,utId:def.id,
+      cast:def.cast,heal:def.heal,dex:def.dex,dur:def.dur,invis:def.invis,cleanse:def.cleanse,v32:true,blurb:def.statLine});
+  }
+  return it;
+}
+const V32_DROP={};
+if(typeof SW_UT_V32!=='undefined'){
+  for(const d of SW_UT_V32){
+    if(d.icon)GEARSPR[d.id]=mkRaw(d.icon.rows,d.icon.pal);
+    const key=d.where+':'+d.bossId;
+    (V32_DROP[key]=V32_DROP[key]||[]).push(d);
+    UT_LOG.push({id:d.id,name:d.name,slot:d.slot,group:d.group,source:d.boss,lore:d.lore});
+    UT_NAME_TO_ID[d.name]=d.id;
+  }
+}
+function pushV32(items,where,id){
+  const list=V32_DROP[where+':'+id];
+  if(!list)return;
+  for(const d of list)if(Math.random()<d.rate)items.push(mkV32(d));
+}
+const _dl32=dungeonLoot;
+dungeonLoot=function(boss,id){
+  const items=_dl32(boss,id);
+  if(boss){const den=activeDungeon(id);if(den)pushV32(items,'dungeon',den.id);}
+  return items;
+};
+const _ev32=eventLoot;
+eventLoot=function(e){
+  const items=_ev32(e);
+  if(e)pushV32(items,'event',e.type);
+  return items;
+};
+const _mg32=megaLoot;
+megaLoot=function(){
+  const items=_mg32();
+  pushV32(items,'mega','mega');
+  return items;
+};
+const _kill32=killEnemy;
+killEnemy=function(e){
+  const n=world&&world.bags?world.bags.length:0;
+  _kill32(e);
+  if(!e||e.type!=='king'||!world)return;
+  const extra=[];
+  pushV32(extra,'king','king');
+  if(!extra.length)return;
+  const bag=world.bags.length>n?world.bags[world.bags.length-1]:null;
+  if(bag){for(const it of extra)bag.items.push(it);bag.col=bagColor(bag.items);}
+  else spawnLootBag(e.x,e.y,extra,180);
+};
+let v32Cat=false;
+const _cat32=itemCatalog;
+itemCatalog=function(){
+  const items=_cat32();
+  if(!v32Cat&&typeof SW_UT_V32!=='undefined'){
+    v32Cat=true;
+    for(const d of SW_UT_V32){
+      const g=d.kind==='ring'?'rings':(d.cls||(d.w==='sword'?'knight':d.w==='bow'?'archer':d.w==='staff'?'wizard':d.w==='wand'?'priest':d.w==='dagger'?'rogue':d.w==='katana'?'ninja':d.a==='robe'?'wizard':d.a==='leather'?'archer':'knight'));
+      items.push(tagItem(mkV32(d),g));
+    }
+    CATALOG=items;
+  }
+  return items;
+};
+const _ln32=itemLines;
+itemLines=function(it){
+  const L=_ln32(it);
+  if(it&&it.blurb)L.unshift(it.blurb);
+  if(it&&it.v32&&it.kind==='ability'&&it.cast==='heal'){
+    for(let i=L.length-1;i>=0;i--)if(/^Heal /.test(L[i]))L.splice(i,1);
+  }
+  return L;
+};
+const _use32=useAbility;
+useAbility=function(){
+  const ab=P&&P.eq&&P.eq.ability;
+  if(!ab||!ab.v32||!ab.cast)return _use32();
+  if(P.stun>0){toast('Stunned','#ffd34a');P.abCd=0.25;return;}
+  if(P.abCd>0)return;
+  const cost=abCost();
+  if(P.mp<cost){toast('Not enough MP','#6aa0ff');P.abCd=0.4;return;}
+  P.mp-=cost;P.abCd=0.65;AUD.ability(P.cls);
+  if(ab.cast==='heal'){
+    const heal=ab.heal||160;
+    P.hp=Math.min(eff('hp'),P.hp+heal);
+    if(ab.cleanse==='slow')P.slow=0;
+    addFX(P.x,P.y,4,28,0.4,'#ffe9a0');addDN(P.x,P.y,'+'+heal,'#5aff7a');
+  }else if(ab.cast==='berserk'){
+    P.berserk=ab.dur||4;P.berserkDex=ab.dex||24;
+    addFX(P.x,P.y,4,28,0.35,'#ff5a3a');toast('Berserk +'+P.berserkDex+' DEX','#ff8a3a');
+  }else if(ab.cast==='cloak'){
+    P.invis=ab.invis||4;
+    addFX(P.x,P.y,3,20,0.3,'#d0d4e8');toast('Invisible','#d0d4e8');
+  }
+};
+window.__shardwild.version='v32';
 window.__shardwild.say=function(t,col){toast(t,col||'#fff');return {n:toasts.length,text:toasts.map(function(x){return x.t;})};};
 
 })();
