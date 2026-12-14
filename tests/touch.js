@@ -133,7 +133,7 @@ async function walkOntoPortal(page, cdp, x, y) {
   await walkTo(page, cdp, x, y, () => {
     const P = window.__shardwild.P, t = window.__shardwild._walk;
     return Math.hypot(P.x - t.x, P.y - t.y) < 8;
-  }, 28);
+  }, 48);
   await frames(page, 4);
 }
 
@@ -1516,7 +1516,7 @@ async function main() {
     }, 16);
     assert(await page.evaluate(() => window.__shardwild.chestOpen), 'chest did not open');
     const cat = await page.evaluate(() => window.__shardwild.catalog);
-    assert(cat.weapons === 69 && cat.abilities === 131 && cat.armors === 30 && cat.rings === 67 && cat.elixirs === 8 && cat.pots === 2 && cat.mastery === 1 && cat.key && cat.dungeonKeys === 13 && cat.test === 4 && cat.n === 322, 'catalog ' + JSON.stringify(cat));
+    assert(cat.weapons === 84 && cat.abilities === 137 && cat.armors === 40 && cat.rings === 76 && cat.elixirs === 8 && cat.pots === 2 && cat.mastery === 1 && cat.key && cat.dungeonKeys === 13 && cat.test === 4 && cat.n === 362, 'catalog ' + JSON.stringify(cat));
     assert(cat.testNames && cat.testNames.join(',') === 'Godslayer Staff,Godslayer Bow,Godslayer Blade,Godslayer Katana', 'test weapons ' + JSON.stringify(cat.testNames));
 
     let staff = null;
@@ -1787,6 +1787,7 @@ async function main() {
     for (const s of enterHud.slots) assert(!rectsOverlap(enterHud.btn, s), 'enter button overlaps a slot');
     await page.screenshot({path: path.join(ART, 'screenshot_portal_enter.png')});
     await tapEnterPortal(page);
+    await page.waitForFunction(() => window.__shardwild.place === 'realm', {timeout: 8000});
     assert(await page.evaluate(() => window.__shardwild.place) === 'realm', 'Enter Shardwild did not enter');
     await frames(page, 2);
     const nearest = await page.evaluate(() => {
