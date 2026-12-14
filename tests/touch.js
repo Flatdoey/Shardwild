@@ -133,7 +133,7 @@ async function walkOntoPortal(page, cdp, x, y) {
   await walkTo(page, cdp, x, y, () => {
     const P = window.__shardwild.P, t = window.__shardwild._walk;
     return Math.hypot(P.x - t.x, P.y - t.y) < 8;
-  }, 48);
+  }, 64);
   await frames(page, 4);
 }
 

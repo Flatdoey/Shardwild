@@ -1809,27 +1809,27 @@ function genVault(){
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     let t=T_FLOOR;
     if(x===0||y===0||x===w-1||y===h-1)t=T_WALL;
-    if(x>=16&&x<=19&&y>=14&&y<=24)t=T_CARPET;
+    // Center runner from the chest aisle down to the exit. Chests stand off it.
+    if(x>=16&&x<=19&&y>=13&&y<=23)t=T_CARPET;
     wd.tiles[y*w+x]=t;wd.zone[y*w+x]=t===T_WALL?-1:0;
   }
-  for(const [x,y] of [[5,5],[30,5],[5,18],[30,18],[12,14],[23,14]]){
-    if(wd.tiles[y*w+x]!==T_WALL)wd.tiles[y*w+x]=T_PILLAR;
-  }
   renderWorld(wd);
-  // Two rows, RotMG vault style: stand on the carpet and face a chest.
+  // Two symmetric rows in the upper half. Phone zoom still shows both, and the home button sits below them.
+  const cx=18;
   wd.chests=[
-    {i:0,x:9*TS+4,y:7*TS},
-    {i:1,x:26*TS+4,y:7*TS},
-    {i:2,x:9*TS+4,y:12*TS},
-    {i:3,x:26*TS+4,y:12*TS}
+    {i:0,x:(cx-6)*TS+4,y:6*TS+4},
+    {i:1,x:(cx+5)*TS+4,y:6*TS+4},
+    {i:2,x:(cx-6)*TS+4,y:11*TS+4},
+    {i:3,x:(cx+5)*TS+4,y:11*TS+4}
   ];
-  wd.portal={x:18*TS,y:23*TS};
-  wd.spawn={x:18*TS,y:18*TS};
+  wd.portal={x:cx*TS,y:18*TS+4};
+  wd.spawn={x:cx*TS,y:15*TS};
   wd.beacons=[];
   const props=[];
-  [[8,4],[27,4],[8,16],[27,16]].forEach(function(p){props.push({k:'vBrazier',x:p[0]*TS+4,y:p[1]*TS+4});});
-  [[3,8],[32,8],[3,20],[32,20]].forEach(function(p){props.push({k:'vBanner',x:p[0]*TS+4,y:p[1]*TS});});
-  [[14,6],[21,6],[14,13],[21,13]].forEach(function(p){props.push({k:'vPillar',x:p[0]*TS+4,y:p[1]*TS});});
+  // Braziers and banners flank the rows. Nothing sits on the exit label.
+  [[cx-9,4],[cx+8,4],[cx-9,13],[cx+8,13]].forEach(function(p){props.push({k:'vBrazier',x:p[0]*TS+4,y:p[1]*TS+4});});
+  [[2,7],[w-3,7],[2,16],[w-3,16]].forEach(function(p){props.push({k:'vBanner',x:p[0]*TS+4,y:p[1]*TS});});
+  [[cx-10,6],[cx+9,6],[cx-10,11],[cx+9,11]].forEach(function(p){props.push({k:'vPillar',x:p[0]*TS+4,y:p[1]*TS});});
   wd.props=props;
   return wd;
 }
@@ -6584,10 +6584,12 @@ function drawHUD(){
   const evs=world.enemies.filter(e=>e.d.event);
   if(evs.length){const banner=evs.map(e=>e.d.short||e.name).join('  ·  ');ctx.fillStyle='rgba(20,12,8,.72)';const bw=Math.min(play.w-16,Math.max(160,banner.length*8+28));const by=Math.max(my+4,barBottom+2);ctx.fillRect(play.x+(play.w-bw)/2,by,bw,18);txt('EVENT  '+banner,play.x+play.w/2,by+9,11,'#ffe9a0','center',false);}
   const stack=toasts.slice(-3);
+  // Bottom margin, in the gap between the sticks. Lift only enough to clear the Enter button.
+  const portalUp=portalChoices().length>0;
+  let ty2=play.h-safe.b-(portalUp?92:22)-(stack.length-1)*15;
   const floor=Math.max(bossBlockBottom+22,eventBlockBottom+20,barBottom+22);
-  let ty2=play.h-78-(stack.length-1)*16;
   if(ty2<floor)ty2=floor;
-  for(const t of stack){ctx.globalAlpha=Math.min(1,t.life);fitTxt(t.t,play.x+play.w/2,ty2,13,t.col,Math.max(40,play.w-24),'center');ty2+=16;}ctx.globalAlpha=1;
+  for(const t of stack){ctx.globalAlpha=Math.min(1,t.life);fitTxt(t.t,play.x+play.w/2,ty2,13,t.col,Math.max(40,play.w-24),'center');ty2+=15;}ctx.globalAlpha=1;
   drawSidePanel();
   drawEnterButton();
   const tipRef=(ptr&&ptr.tip&&ptr.ref)||(heldTip&&heldTip.ref);
@@ -6641,11 +6643,11 @@ function drawVaultPanel(Pnl,inner,gap,x0,y0,slot,chest){
   let y=y0;
   const n=vaultSize(chest.i);
   fitTxt('VAULT '+(chest.i+1)+'  '+n+' slots',x0,y+6,12,'#7dffe0',inner);y+=16;
-  const bw=Math.max(44,Math.floor((inner-6)/2));
-  miniBtn(x0,y,bw,18,'Sort','#e7c98a',()=>sortVault(chest.i),{tag:'vault-sort'});
+  miniBtn(x0,y,inner,18,'Sort','#e7c98a',()=>sortVault(chest.i),{tag:'vault-sort'});
+  y+=20;
   const cost=vaultUpgradeCost(n);
-  const upLabel=n>=16?'Maxed':('Upgrade '+cost);
-  miniBtn(x0+bw+6,y,bw,18,upLabel,n>=16?'#8a8098':'#7dffe0',()=>upgradeVault(chest.i),{tag:'vault-upgrade'});
+  const upLabel=n>=16?'Maxed':'Upgrade: '+cost+' elixirs';
+  miniBtn(x0,y,inner,18,upLabel,n>=16?'#8a8098':'#7dffe0',()=>upgradeVault(chest.i),{tag:'vault-upgrade',label:upLabel});
   y+=20;
   fitTxt('Tap or double-tap moves',x0,y+4,10,'#c8efe4',inner);y+=14;
   const slots=vaultSlots(chest.i)||[];
